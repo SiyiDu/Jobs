@@ -32,8 +32,8 @@ def actions_of(detail):
 
 
 @pytest.fixture
-def history(tmp_path):
-    store = Store(tmp_path / 'history.sqlite')
+def history(empty_store):
+    store = empty_store
     control = BrowserControl(store, lambda: NOW + 100_000, allow_commands=False)
     device = str(uuid.uuid4())
     def send(items):

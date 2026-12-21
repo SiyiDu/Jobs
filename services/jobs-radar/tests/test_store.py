@@ -12,8 +12,8 @@ def observation(source="simplify", h1b=None, company="Test Employer", url="https
 
 
 @pytest.fixture
-def store(tmp_path):
-    s = Store(tmp_path / "jobs.sqlite")
+def store(empty_store):
+    s = empty_store
     s.ingest("simplify:newgrad", [observation()], "test")
     return s
 

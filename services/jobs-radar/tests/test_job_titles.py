@@ -15,7 +15,6 @@ from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
 from jobs_radar.identity import stable_id
 from jobs_radar.job_titles import JobTitles
 from jobs_radar.server import create_server
-from jobs_radar.store import Store
 from test_store import observation
 
 PROTECTED = ('application_links','application_ledger','application_events','owner_submission_undo','job_screening',
@@ -27,8 +26,8 @@ def iso(stamp):
 
 
 @pytest.fixture
-def title_client(tmp_path):
-    store=Store(tmp_path/'titles.sqlite')
+def title_client(empty_store):
+    store=empty_store
     source=observation()
     store.ingest('simplify:newgrad',[source],'synthetic')
     device=str(uuid.uuid4())

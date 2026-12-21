@@ -23,8 +23,8 @@ def iso(offset=0):
 
 
 @pytest.fixture
-def subject(tmp_path):
-    s=Store(tmp_path/'progress.sqlite')
+def subject(empty_store):
+    s=empty_store
     s.ingest('simplify:newgrad',[observation(url=URL)],'progress')
     configure_mailbox(s)
     m=Management(s)

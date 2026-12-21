@@ -366,12 +366,23 @@ activation verifies every listed asset over HTTP before keeping the switch.
 Full service builds first check an isolated archive of the exact commit, including
 extension and repository-script fixtures consumed by the service tests. The
 check stage installs locked Node dependencies only in that disposable directory,
-runs website tests/build/artifact validation, `python -m ruff check .` for the
-service's configured F401/F841 checks, and the full service pytest suite,
-and refuses source changes during validation. Website checks and service tests
-run concurrently after lint. Docker packages the checked website directly.
+runs Ruff, builds the website once and validates its packaged entrypoints.
+Website tests and pytest then run concurrently. Pytest distributes slow cases
+across idle workers. Docker packages the checked website directly.
 Repeating a build on the same commit revalidates the exact artifact and test
-inputs before reuse. A new commit still gets complete release checks. Python uses `JOBS_BUILD_PYTHON`,
+inputs before reuse.
+
+Across commits, local builds can reuse three test groups independently.
+They verify the last completed local image and its receipt, then compare
+tool versions and committed file fingerprints for website tests, release
+entry/switch tests and remaining service tests. [Group inputs](release_checks.py)
+exclude only known unrelated files. Shared inputs and unknown changes rerun
+all groups. An unavailable baseline also runs all groups. The new receipt
+records reused groups and their source commit. Hosted builds run all groups.
+Use `JOBS_FULL_TESTS=1 bash services/jobs-radar/deploy/release.sh --build`
+to force a new local build with all tests, even at the same commit.
+
+Python uses `JOBS_BUILD_PYTHON`,
 the existing service `.venv`, or the invoking Python in that order. From the
 service directory, install `python -m pip install -r requirements-lock.txt -e '.[dev]'`
 into that environment first; pytest and the pinned Ruff must already be available.

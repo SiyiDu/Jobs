@@ -15,7 +15,6 @@ from jobs_radar.board import Board
 from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
 from jobs_radar.profiles import Profiles
 from jobs_radar.server import create_server
-from jobs_radar.store import Store
 from test_profiles import profile
 from test_store import observation
 
@@ -29,8 +28,8 @@ def capture_clients(data):
 
 
 @pytest.fixture
-def clients(tmp_path):
-    store = Store(tmp_path / 'client-http.sqlite')
+def clients(empty_store):
+    store = empty_store
     url = observation()['apply_url']
     store.ingest('simplify:newgrad', [observation()], 'fixture')
     device = str(uuid.uuid4())

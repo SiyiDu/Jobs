@@ -20,7 +20,7 @@ def run(tmp_path, args=(), **changes):
     (tmp_path / 'bin').mkdir(exist_ok=True)
     for name in ('git', 'ssh', 'docker', 'python3', 'node', 'timeout'):
         path = tmp_path / 'bin' / name
-        path.write_text('#!/bin/bash\nexec "' + Path(sys.executable).as_posix() + '" "' + STUB.as_posix() + '" ' + name + ' "$@"\n')
+        path.write_text('#!/bin/bash\nexec "' + Path(sys.executable).as_posix() + '" -S "' + STUB.as_posix() + '" ' + name + ' "$@"\n')
         path.chmod(0o755)
     env = dict(os.environ, RELEASE_ENTRY_ROOT=str(tmp_path), RELEASE_ENTRY_BASH=BASH, JOBS_RADAR_HOST='fixture@local', MSYS_NO_PATHCONV='1')
     bin_path = (tmp_path / 'bin').as_posix()

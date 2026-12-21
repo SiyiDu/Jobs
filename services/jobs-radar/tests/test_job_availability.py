@@ -15,8 +15,8 @@ URL='https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Test/Engineer_R123'
 
 
 @pytest.fixture
-def setup(tmp_path):
-    store=Store(tmp_path/'availability.sqlite')
+def setup(empty_store):
+    store=empty_store
     store.ingest('simplify:newgrad',[observation(url=URL)],'availability')
     device=str(uuid.uuid4());sync=ExtensionSync(store);sync.pair(device,EXTENSION_ID)
     jid=store.search()['jobs'][0]['id']

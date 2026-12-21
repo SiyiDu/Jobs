@@ -9,8 +9,9 @@ from deploy_module import module
 
 
 @pytest.mark.parametrize('fault', [None, 'failed', 'lint-failed', 'mutated', 'web', 'speedyapply-local'])
-def test_receipt_exists_only_after_all_checks_on_unchanged_committed_inputs(tmp_path, fault):
+def test_receipt_exists_only_after_all_checks_on_unchanged_committed_inputs(tmp_path, fault, monkeypatch):
     checks = module('release_checks')
+    monkeypatch.setattr(checks, 'tool_versions', lambda *_: ['tools'])
     root, output = tmp_path / 'source', tmp_path / 'artifact'
     root.mkdir(); output.mkdir()
     for relative in checks.INPUTS:
@@ -50,6 +51,22 @@ def test_receipt_exists_only_after_all_checks_on_unchanged_committed_inputs(tmp_
         assert not (output / 'checks-workspace').exists()
         assert len(calls) == 7
         assert any(args[1:] == ['-m', 'ruff', 'check', '.'] for args in calls)
+        calls.clear()
+        change = root / checks.INPUTS[0] / 'jobs_radar/release_status.py'
+        change.parent.mkdir()
+        change.write_text('revision = 2')
+        git('add', '.')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Change service')
+        next_output = tmp_path / 'second'
+        next_output.mkdir()
+        second = checks.run_checks(root, git('rev-parse', 'HEAD'), 'd' * 64, next_output,
+                                   lambda *_: None, previous=receipt, invoke=invoke)
+        assert second['reusedFrom'] == {'website': commit, 'switch': commit}
+        assert not any(args[1:] == ['test'] for args in calls)
+        assert any(args[1:] == ['run', 'test:build'] for args in calls)
+        [pytest_call] = [args for args in calls if args[1:3] == ['-m', 'pytest']]
+        assert {arg for arg in pytest_call if arg.startswith('--ignore=')} == {
+            '--ignore=' + path for path in checks.SHELL_TESTS}
     if fault == 'lint-failed':
         assert not any(args[1:3] == ['-m', 'pytest'] for args in calls)
     if fault in {'web', 'speedyapply-local'}:
@@ -83,3 +100,19 @@ def test_local_inventory_never_follows_links_or_marks_recovery_archives_disposab
     assert report['dryRun'] and report['totalBytes'] == len(b'needed recovery')
     assert report['items'][0]['protected'] and report['items'][0]['linksSkipped'] == 1
     assert outside.read_bytes() == b'private' * 100
+
+
+def test_group_inputs_preserve_shared_dependencies():
+    checks = module('release_checks')
+    base = checks.group_keys({}, ['tools'])
+    assert all(base[k] != v for k, v in checks.group_keys({}, ['other']).items())
+    for path, expected in [
+        ('deploy/switch_release.sh', {'switch'}),
+        ('web/src/index.ts', {'website', 'service'}),
+        ('tests/test_release_status.py', {'service'}),
+        ('tests/conftest.py', set(base)),
+        ('jobs_radar/migrations.py', set(base)),
+        ('unknown.file', set(base)),
+    ]:
+        keys = checks.group_keys({checks.INPUTS[0] + '/' + path: 'bytes'}, ['tools'])
+        assert {key for key in base if base[key] != keys[key]} == expected

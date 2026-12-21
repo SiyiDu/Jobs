@@ -37,8 +37,8 @@ def target(p):
 
 
 @pytest.fixture
-def subject(tmp_path):
-    store = Store(tmp_path / 'control.sqlite')
+def subject(empty_store):
+    store = empty_store
     clock = [NOW]
     control = BrowserControl(store, lambda: clock[0])
     device, session = str(uuid.uuid4()), str(uuid.uuid4())

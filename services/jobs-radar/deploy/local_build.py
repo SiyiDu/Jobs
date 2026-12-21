@@ -426,6 +426,24 @@ def verify_artifact(folder, root, commit, short):
     return manifest
 
 
+def previous_checks(base, root):
+    """Only a completed local build with a matching image receipt is evidence."""
+    if hosted_build() or os.environ.get('JOBS_FULL_TESTS') == '1':
+        return None
+    latest = max(base.glob('*/manifest.json'), key=lambda path: path.stat().st_mtime_ns, default=None)
+    if latest is None:
+        return None
+    try:
+        candidate = json.loads(latest.read_text())
+        commit = candidate['commit']
+        if candidate.get('builder') == 'local-docker-desktop' and re.fullmatch('[0-9a-f]{40}', commit):
+            checked = verify_artifact(latest.parent, root, commit, commit[:12])
+            return checked['tests']
+    except (OSError, KeyError, ValueError, TypeError, RuntimeError, tarfile.TarError, AttributeError):
+        print('Previous build unverifiable. Running all checks.', file=sys.stderr)
+    return None
+
+
 def build():
     desktop_target()
     root, commit, short = committed_source()
@@ -439,6 +457,8 @@ def build():
         # Only finished artifacts for the exact commit are reusable. Recheck
         # archive contents, test fixtures, receipt, image labels and hashes.
         for previous in base.glob(commit + '-*/manifest.json'):
+            if os.environ.get('JOBS_FULL_TESTS') == '1':
+                break
             if json.loads(previous.read_text()).get('builder') == ('github-hosted' if hosted_build() else 'local-docker-desktop'):
                 verify_artifact(previous.parent, root, commit, short)
                 print('Reusing verified full build for ' + short, file=sys.stderr)
@@ -450,7 +470,7 @@ def build():
         source_hash = digest(source_archive)
         # Verify the Docker engine before minutes of checks, not after them.
         desktop = DesktopBuild(folder)
-        tests = run_checks(root, commit, source_hash, folder, stage_locked_vendor)
+        tests = run_checks(root, commit, source_hash, folder, stage_locked_vendor, previous_checks(base, root))
         with tempfile.TemporaryDirectory(prefix='context-', dir=folder) as temporary:
             source = Path(temporary)
             with tarfile.open(source_archive) as archive:

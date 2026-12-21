@@ -14,8 +14,6 @@ import time
 root = Path(os.environ['RELEASE_TEST_ROOT']).resolve()
 state_path = root / 'state.json'
 state = json.loads(state_path.read_text())
-command, *args = sys.argv[1:]
-state['calls'].append([command, *args])
 image_prefix = os.environ.get('JOBS_RELEASE_IMAGE_PREFIX', 'jobs-radar')
 for label in state['images'].values():
     state.setdefault('image_labels', {})['sha256:' + hashlib.sha256(label.encode()).hexdigest()] = label
@@ -82,7 +80,9 @@ def snapshot(arguments):
         raise ValueError(command)
 
 
-def execute():
+def execute(command, *arguments):
+    args = list(arguments)
+    state['calls'].append([command, *args])
     live = root / 'live'
     data = live / 'data'
     flag = data / '.release-maintenance'
@@ -266,13 +266,17 @@ def execute():
         raise ValueError(args)
 
 
-try:
-    execute()
-except Exception as error:
-    print(str(error), file=sys.stderr)
-    code = 1
-else:
-    code = 0
-finally:
-    state_path.write_text(json.dumps(state))
-sys.exit(code)
+def run(argv):
+    try:
+        execute(*argv)
+    except Exception as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(run(sys.argv[1:]))
+    finally:
+        state_path.write_text(json.dumps(state))

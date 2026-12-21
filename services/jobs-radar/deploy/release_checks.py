@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import subprocess
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -43,7 +44,50 @@ def archive_test_inputs(root, commit, destination, run):
     run(['git', '-C', str(root), 'archive', '--format=tar', '--mtime=@' + timestamp,
          '--output=' + str(destination), commit, *INPUTS])
 
-def run_checks(root, commit, source_hash, folder, stage_vendor, invoke=None):
+
+SHELL_TESTS = ('tests/test_release_entry.py', 'tests/test_release_switch.py')
+SHELL_ONLY = {*SHELL_TESTS, 'deploy/release.sh', 'deploy/switch_release.sh',
+              'tests/fixtures/release_commands.py', 'tests/fixtures/release_entry_commands.py',
+              'tests/fixtures/release_helper_host.py'}
+# Only exclude known private implementation inputs from unrelated groups.
+# Shared contracts, tools, configuration and unknown paths affect every group.
+SERVICE_ONLY = {path for name in (
+    'release_status', 'screening', 'job_details', 'posting_requirements', 'job_search',
+    'decision_answers', 'simple_answers', 'answer_jobs', 'answer_timing', 'writing_context',
+    'question_translation', 'profile_answers', 'job_availability', 'recruiting')
+    for path in (f'jobs_radar/{name}.py', f'tests/test_{name}.py')}
+
+
+def group_keys(inputs, tools):
+    """Fingerprint actual extracted bytes, including added and removed paths."""
+    groups = {name: {} for name in ('website', 'switch', 'service')}
+    for path, digest in inputs.items():
+        name = path.removeprefix(INPUTS[0] + '/')
+        if name not in SERVICE_ONLY and name not in SHELL_ONLY:
+            groups['website'][path] = digest
+        if name not in SERVICE_ONLY and not name.startswith(('web/src/', 'web/tests/')):
+            groups['switch'][path] = digest
+        if name not in SHELL_ONLY:
+            groups['service'][path] = digest
+    return {name: receipt_hash([tools, files]) for name, files in groups.items()}
+
+
+def tool_versions(python, npm, env):
+    # Match the interpreter actually running the checks, including installed plugins.
+    versions = [sys.platform, os.name]
+    for args in ([python, '-c', 'import sys,platform,importlib.metadata as m; print(sys.version,platform.platform(),sorted((d.name,d.version) for d in m.distributions()))'],
+                 ['node', '--version'], [npm, '--version'], ['bash', '--version']):
+        try:
+            result = bounded(args, env=env, timeout=12)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if result.returncode or not result.stdout.strip():
+            return None
+        versions.append(result.stdout.strip())
+    return versions
+
+
+def run_checks(root, commit, source_hash, folder, stage_vendor, previous=None, invoke=None):
     root, folder = Path(root), Path(folder)
     workspace = folder / 'checks-workspace'
     archive = folder / 'test-inputs.tar'
@@ -87,10 +131,29 @@ def run_checks(root, commit, source_hash, folder, stage_vendor, invoke=None):
     # Both suites serve the compiled assets, so finish the single build first.
     run([npm, 'run', 'build'], service / 'web', 'website-build')
     run([npm, 'run', 'test:build'], service / 'web', 'website-artifacts')
+    tools = tool_versions(python, npm, environment)
+    inputs = {p.relative_to(workspace).as_posix(): (value, p.stat().st_mode & 0o111)
+              for p, value in original.items()}
+    keys = group_keys(inputs, tools) if tools else {}
+    previous = previous or {}
+    if not isinstance(previous.get('groupKeys'), dict):
+        previous = {}
+    reused = {group: previous['commit'] for group, key in keys.items()
+              if previous.get('groupKeys', {}).get(group) == key}
+    for group, revision in reused.items():
+        print(f'Reusing {group} checks from {revision[:12]}', file=sys.stderr)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        web = pool.submit(run, [npm, 'test'], service / 'web', 'website-tests')
-        run([python, '-m', 'pytest', '-q', '-n', 'auto'], service, 'service-tests', timeout=1200)
-        web.result()
+        web = None if 'website' in reused else pool.submit(run, [npm, 'test'], service / 'web', 'website-tests')
+        if not {'switch', 'service'} <= reused.keys():
+            selection = []
+            if 'service' in reused:
+                selection = list(SHELL_TESTS)
+            elif 'switch' in reused:
+                selection = ['--ignore=' + path for path in SHELL_TESTS]
+            run([python, '-m', 'pytest', '-q', '-n', 'auto', '--dist=worksteal', *selection],
+                service, 'service-tests', timeout=1200)
+        if web:
+            web.result()
     # Deliver exactly the tested website, without a second npm build in Docker.
     static = service / 'jobs_radar/static'
     if static.exists():
@@ -101,7 +164,8 @@ def run_checks(root, commit, source_hash, folder, stage_vendor, invoke=None):
            for path, expected in original.items()):
         raise ValueError('Release-test source changed during validation')
     receipt = {'format': 1, 'commit': commit, 'sourceSha256': source_hash,
-               'testInputsSha256': checksum(archive), 'checks': {name: 'passed' for name in CHECKS}}
+               'testInputsSha256': checksum(archive), 'groupKeys': keys, 'reusedFrom': reused,
+               'checks': {name: 'passed' for name in CHECKS}}
     validate_receipt(receipt, commit, source_hash)
     (folder / 'tests.json').write_text(json.dumps(receipt, indent=2) + '\n')
     # Keep input archive and bounded logs; disposable installs have no recovery value.

@@ -29,12 +29,12 @@ def setup(tmp_path, failure=None, changes_data=False):
     (tmp_path / 'state.json').write_text(json.dumps(state))
     for name in ['docker', 'systemctl', 'sudo', 'flock', 'sleep', 'curl', 'tar', 'rsync']:
         wrapper = tmp_path / 'bin' / name
-        wrapper.write_text('#!/bin/bash\nexec "' + Path(sys.executable).as_posix() + '" "' + STUB.as_posix() + '" ' + name + ' "$@"\n')
+        wrapper.write_text('#!/bin/bash\nexec "' + Path(sys.executable).as_posix() + '" -S "' + STUB.as_posix() + '" ' + name + ' "$@"\n')
         wrapper.chmod(0o755)
     python = tmp_path / 'bin' / 'python3'
     converter = 'script=$(cygpath -w "$1")' if os.name == 'nt' else 'script=$1'
     python.write_text('#!/bin/bash\nif [[ "$1" = */release_helpers.py ]]; then\n' + converter
-        + '\nshift\nexec "' + Path(sys.executable).as_posix() + '" "' + STUB.with_name('release_helper_host.py').as_posix()
+        + '\nshift\nexec "' + Path(sys.executable).as_posix() + '" -S "' + STUB.with_name('release_helper_host.py').as_posix()
         + '" "$script" "$@"\nfi\nexec "' + Path(sys.executable).as_posix() + '" "$@"\n')
     python.chmod(0o755)
     return live, stage, archive
