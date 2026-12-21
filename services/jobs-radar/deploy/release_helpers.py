@@ -74,13 +74,19 @@ def bounded(args, *, env=None, cwd=None, timeout=180, max_output_bytes=1024 * 10
     except BaseException:
         stopped.set()
         if os.name == 'posix':
+            # A short-lived producer may already be a zombie by the time its
+            # buffered output trips the limit. Reap it before signalling on macOS.
+            process.poll()
             try:
                 os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
-        else:
-            if process.poll() is None:
-                process.terminate()
+            except PermissionError:
+                if process.poll() is None:
+                    raise
+                # A final group kill below still checks any live descendants.
+        elif process.poll() is None:
+            process.terminate()
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:

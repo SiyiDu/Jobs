@@ -55,7 +55,7 @@ def run_checks(root, commit, source_hash, folder, stage_vendor, invoke=None):
         if name:
             (folder / (name + '.log')).write_text(result.stdout + result.stderr)
         if result.returncode:
-            raise RuntimeError('Release check failed: ' + (name or str(args[0])) + '\n' + result.stderr[-2000:])
+            raise RuntimeError('Release check failed: ' + (name or str(args[0])) + '\n' + (result.stderr or result.stdout)[-2000:])
         return result.stdout.strip()
 
     archive_test_inputs(root, commit, archive, run)
@@ -84,13 +84,11 @@ def run_checks(root, commit, source_hash, folder, stage_vendor, invoke=None):
     python = os.environ.get('JOBS_BUILD_PYTHON') or (str(local_python) if local_python.is_file() else sys.executable)
     run([python, '-m', 'ruff', 'check', '.'], service, 'service-lint')
 
-    def website():
-        run([npm, 'test'], service / 'web', 'website-tests')
-        run([npm, 'run', 'build'], service / 'web', 'website-build')
-        run([npm, 'run', 'test:build'], service / 'web', 'website-artifacts')
-
+    # Both suites serve the compiled assets, so finish the single build first.
+    run([npm, 'run', 'build'], service / 'web', 'website-build')
+    run([npm, 'run', 'test:build'], service / 'web', 'website-artifacts')
     with ThreadPoolExecutor(max_workers=1) as pool:
-        web = pool.submit(website)
+        web = pool.submit(run, [npm, 'test'], service / 'web', 'website-tests')
         run([python, '-m', 'pytest', '-q', '-n', 'auto'], service, 'service-tests', timeout=1200)
         web.result()
     # Deliver exactly the tested website, without a second npm build in Docker.
