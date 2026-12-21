@@ -1,4 +1,4 @@
-import { api, safe, type Listing } from "./job-board-model";
+import { api, jobHref, type Listing } from "./job-board-model";
 
 type Link = { jobId: string; kind: string; url: string };
 type Result = { opened: string[]; skipped: string[] };
@@ -101,7 +101,7 @@ export async function openBatch(
           selected.has(job.id)
         )
           continue;
-        const url = safe(job.apply_url || job.source_url);
+        const url = jobHref(job.apply_url || job.source_url);
         if (!url || urls.has(url)) continue;
         urls.add(url);
         if (seen.has(job.id)) continue;

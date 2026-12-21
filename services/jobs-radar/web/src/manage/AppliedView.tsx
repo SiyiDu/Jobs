@@ -1,3 +1,4 @@
+import { jobHref } from "../job-board-model";
 import {
   lazy,
   Suspense,
@@ -15,7 +16,6 @@ import {
   displayStatuses,
   statuses,
   exportCSV,
-  safeHref,
   progressLabel,
   type AppRow,
   type Application,
@@ -427,12 +427,12 @@ function RecordDialog({ dialog, close, kind, list }: {
               <ProfileUsed row={dialog.row} profiles={profiles} plain />
             </p>
           )}
-          {safeHref(dialog.row.job?.apply_url || dialog.row.jobLink) && (
+          {jobHref(dialog.row.job?.apply_url || dialog.row.jobLink) && (
             <a
               className="button button--secondary button--sm"
               target="_blank"
               rel="noreferrer"
-              href={safeHref(
+              href={jobHref(
                 dialog.row.job?.apply_url || dialog.row.jobLink,
               )!}
             >

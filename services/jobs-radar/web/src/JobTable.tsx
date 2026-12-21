@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, Chip, Modal, buttonVariants } from "@heroui/react";
 import {
-  safe,
+  jobHref,
   names,
   salaryText,
   removalLabel,
@@ -210,12 +210,12 @@ export function JobTable({
       ) : (
         <>
           {job.status !== "submitted" &&
-            safe(job.apply_url || job.source_url) && (
+            jobHref(job.apply_url || job.source_url) && (
               <a
                 data-jobs-id={job.id}
                 data-jobs-kind={kind === "internship" ? "intern" : "newgrad"}
                 className={buttonVariants({ size: "sm", variant: "secondary" })}
-                href={safe(job.apply_url || job.source_url)}
+                href={jobHref(job.apply_url || job.source_url)}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -326,7 +326,7 @@ export function JobTable({
                     key={i}
                     className="block text-sm text-accent"
                     title={e.quote}
-                    href={safe(e.url)}
+                    href={jobHref(e.url)}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -339,12 +339,12 @@ export function JobTable({
               <Button variant="secondary" onPress={() => setDetail(null)}>
                 关闭
               </Button>
-              {detail && safe(detail.apply_url || detail.source_url) && (
+              {detail && jobHref(detail.apply_url || detail.source_url) && (
                 <a
                   data-jobs-id={detail.id}
                   data-jobs-kind={kind === "internship" ? "intern" : "newgrad"}
                   className={buttonVariants({ variant: "primary" })}
-                  href={safe(detail.apply_url || detail.source_url)}
+                  href={jobHref(detail.apply_url || detail.source_url)}
                   target="_blank"
                   rel="noreferrer"
                 >

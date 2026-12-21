@@ -126,14 +126,18 @@ export const salaryText = (salary: Job["salary"]) => {
     .map((v) => money(v, salary.period));
   return range.join("–") + (periodNames[salary.period] || "");
 };
-export const safe = (url: string | null) => {
+export const jobHref = (url: string | null) => {
   try {
     const u = new URL(url || "");
-    return ["http:", "https:"].includes(u.protocol) &&
-      !u.username &&
-      !u.password
-      ? u.href
-      : undefined;
+    if (!["http:", "https:"].includes(u.protocol) || u.username || u.password)
+      return undefined;
+    // Workday otherwise chooses the posting language from browser preferences.
+    if (/\.(myworkdayjobs|myworkdaysite)\.com$/i.test(u.hostname))
+      u.pathname = u.pathname.replace(
+        /^\/(?:[a-z]{2,3}-[a-z]{2}\/)?(?=(?:recruiting\/[^/]+\/)?[^/]+\/job\/[^/])/i,
+        "/en-US/",
+      );
+    return u.href;
   } catch {
     return undefined;
   }

@@ -164,3 +164,28 @@ test("round survives reopening, picks up new jobs and resets only one kind", asy
     w.close();
   }
 });
+
+test("Workday launches use en-US before batch deduplication", async () => {
+  const w = setup();
+  try {
+    const host = "https://example.wd103.myworkdayjobs.com";
+    const path = "/External/job/City/Intern_R1?source=a%2Bb#apply";
+    const shared = "https://wd5.myworkdaysite.com";
+    const route = "/recruiting/example/Careers/job/Intern_R2/apply";
+    const other = host + ".example.org" + path;
+    const jobs = [host + path, host + "/zh-CN" + path, shared + "/en-US" + route, other]
+      .map((apply_url, id) => ({ id: String(id), apply_url }));
+    let urls;
+    await w.batch.openBatch(
+      "kind=internship&page_size=10", 10, "click", new AbortController().signal,
+      async () => ({ jobs, total: jobs.length }),
+      async (_, links) => {
+        urls = Array.from(links, (link) => link.url);
+        return { opened: links.map((link) => link.jobId), skipped: [] };
+      },
+    );
+    assert.deepEqual(urls, [host + "/en-US" + path, shared + "/en-US" + route, other]);
+  } finally {
+    w.close();
+  }
+});
