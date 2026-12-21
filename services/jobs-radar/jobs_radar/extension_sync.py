@@ -27,6 +27,8 @@ def receipt_snapshot(payload):
 class ExtensionSync:
     def __init__(self, store):
         self.store = store
+        if store.ready:
+            return
         with store.connect() as c:
             c.executescript('''
               CREATE TABLE IF NOT EXISTS extension_devices(

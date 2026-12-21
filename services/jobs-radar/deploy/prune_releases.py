@@ -29,6 +29,7 @@ CODE = re.compile(r'code-[a-f0-9]{12,40}-' + RUN + r'\.tgz')
 # Per-transaction scratch: the rollback record copy and code-restore folder.
 SCRATCH = re.compile(r'(rollback-target|recovery)-' + RUN)
 STAGE = re.compile(r'[a-f0-9]{12}')
+CODE_DIR = re.compile(r'code-([a-f0-9]{12})')
 IMPORT = re.compile(r'import-(?P<commit>[a-f0-9]{40})-[a-f0-9]{12}')
 
 
@@ -70,6 +71,12 @@ def plan(live, stage_root, archive, *, keep=KEEP_SNAPSHOTS, now=None, docker=doc
     rollback = record.read_text().splitlines() if plain_file(record) else []
     protected = {current[:12]} | ({rollback[0][:12]} if rollback else set())
     rollback_code = Path(rollback[1]).resolve() if len(rollback) > 1 else None
+    # Code-only versions share a base image. Keep its exact tag for rollback.
+    if plain_file(live / 'RUNTIME'):
+        protected.add((live / 'RUNTIME').read_text().strip())
+    if rollback and plain_dir(stage_root / ('code-' + rollback[0])):
+        protected.add(docker(['docker', 'image', 'inspect', prefix + ':previous',
+                              '--format', '{{index .Config.Labels "release"}}']).strip())
     remove, retained, unmanaged = [], [], []
 
     stages = listing(stage_root)
@@ -78,7 +85,10 @@ def plan(live, stage_root, archive, *, keep=KEEP_SNAPSHOTS, now=None, docker=doc
         if plain_dir(path) and (STAGE.fullmatch(path.name) or match) and now - path.lstat().st_mtime < IN_FLIGHT_SECONDS:
             protected.add(match['commit'][:12] if match else path.name)
     for path in stages:
-        if not plain_dir(path) or not (STAGE.fullmatch(path.name) or IMPORT.fullmatch(path.name)):
+        if (code := CODE_DIR.fullmatch(path.name)) and plain_dir(path):
+            if code[1] not in protected and now - path.lstat().st_mtime >= IN_FLIGHT_SECONDS:
+                remove.append(path)
+        elif not plain_dir(path) or not (STAGE.fullmatch(path.name) or IMPORT.fullmatch(path.name)):
             unmanaged.append(path)
         elif now - path.lstat().st_mtime >= IN_FLIGHT_SECONDS and path.name not in protected:
             remove.append(path)
@@ -140,9 +150,10 @@ def apply(result, *, docker=docker_command):
     migrations = Path(result['live']) / 'data/migrations'
     roots = [Path(result['stageRoot']), migrations, Path(result['archive'])]
     # Every recovery point that stays must be readable before any older one goes.
-    for path in result['retainedSnapshots']:
-        verify_snapshot(Path(path))
     paths = [Path(entry['path']) for entry in result['remove']]
+    if any(path.name in DATABASE for path in paths):
+        for path in result['retainedSnapshots']:
+            verify_snapshot(Path(path))
     for path in paths:
         # Planned roots were resolved; any symlink swapped in since then changes this.
         if (path.is_symlink() or path.parent.resolve() != path.parent

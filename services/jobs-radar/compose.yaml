@@ -12,6 +12,7 @@ x-common: &common
   cpus: 1.0
   environment: &runtime-environment
     JOBS_DB: /data/jobs.sqlite
+    JOBS_DATABASE_MODE: ready
     JOBS_ORIGIN: https://jobs.siyidu.com
     JOBS_HOST: 0.0.0.0
     JOBS_PORT: "8796"

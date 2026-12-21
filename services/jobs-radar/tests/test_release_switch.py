@@ -195,13 +195,11 @@ def test_failed_release_retires_no_recovery_copies(tmp_path, failure):
     assert result.returncode != 0 and not retention_calls(state)
 
 
-def test_retention_runs_after_the_rollback_pair_is_recorded_but_not_on_rollback(tmp_path):
+def test_release_and_rollback_do_not_run_retention(tmp_path):
     live, _, archive = setup(tmp_path)
     result, state = run(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
-    [call] = retention_calls(state)
-    assert call[-1] == '--apply' and call[call.index('--live') + 1] == str(live)
-    assert call[call.index('--stage') + 1] == str(tmp_path) and call[call.index('--archive') + 1] == str(archive)
+    assert not retention_calls(state)
     assert (live / '.rollback-target').exists()
     state['calls'] = []
     (tmp_path / 'state.json').write_text(json.dumps(state))
@@ -486,3 +484,38 @@ def test_insufficient_capacity_refuses_before_any_live_writer_is_paused(tmp_path
     assert not (live/'data/.release-maintenance').exists()
     assert not any(call[0]=='sudo' or call[:3]==['docker','compose','stop'] for call in state['calls'])
     assert not (live/'data/migrations').exists()
+
+
+@pytest.mark.parametrize('failure', [None, 'incompatible_schema', 'public_start', 'stale_base'])
+def test_code_switch_never_copies_or_restores_the_database(tmp_path, failure):
+    live, stage, _ = setup(tmp_path, failure)
+    state_path = tmp_path / 'state.json'
+    state = json.loads(state_path.read_text())
+    state['images']['jobs-radar:aaaaaaaaaaaa'] = 'aaaaaaaaaaaa'
+    state_path.write_text(json.dumps(state))
+    (live / 'compose.yaml').write_text('JOBS_DATABASE_MODE: ready')
+    for name in ('compose.yaml', 'pyproject.toml', 'requirements-lock.txt'):
+        (stage / name).touch()
+    for name in ('jobs_radar', 'config', 'contracts'):
+        (stage / name).mkdir()
+    base = 'c' * 12 if failure == 'stale_base' else 'a' * 12
+    result, state = run(tmp_path, option=f'code={base}:' + 'b' * 40)
+    assert not state.get('snapshots') and not retention_calls(state)
+    assert state['running'] and not (live / 'data/.release-maintenance').exists()
+    if failure:
+        assert result.returncode != 0, result.stdout + result.stderr
+        assert state['active'] == 'aaaaaaaaaaaa'
+        if failure != 'public_start':
+            assert not any(c[:3] == ['docker', 'compose', 'stop'] for c in state['calls'])
+        if failure == 'stale_base':
+            assert 'Production changed' in result.stderr
+        else:
+            assert state.get('failed'), result.stderr
+        return
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert state['active'] == 'bbbbbbbbbbbb' and (live / 'RUNTIME').read_text().strip() == 'aaaaaaaaaaaa'
+    (live / 'data/jobs.sqlite').write_text('post-deploy applications')
+    result, state = run(tmp_path, '--rollback')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert state['active'] == 'aaaaaaaaaaaa' and not state.get('snapshots')
+    assert (live / 'data/jobs.sqlite').read_text() == 'post-deploy applications'

@@ -95,7 +95,8 @@ def read_manifest(folder):
 
 class WebBundles:
     def __init__(self, static, external=None, fingerprint=None):
-        self.static = Path(static)
+        # Code-only releases reuse the immutable image's bundled website.
+        self.static = Path('/app/jobs_radar/static') if Path(static) == Path('/code/jobs_radar/static') else Path(static)
         self.external = Path(external) if external else None
         self.fingerprint = fingerprint or backend_fingerprint(Path(__file__).resolve().parents[1])
 

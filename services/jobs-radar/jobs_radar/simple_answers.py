@@ -32,7 +32,10 @@ class SimpleAnswers:
         from . import answer_cache
         self.store = store
         self.profiles = Profiles(store)
-        answer_cache.initialize(store); answer_changes.initialize(store); question_translation.initialize(store)
+        if not store.ready:
+            answer_cache.initialize(store)
+            answer_changes.initialize(store)
+            question_translation.initialize(store)
 
     async def generate(self, payload, client=None, *, manual_astra=False):
         started = time.monotonic()

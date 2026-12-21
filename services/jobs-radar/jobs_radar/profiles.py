@@ -199,6 +199,8 @@ def snapshot(row):
 class Profiles:
     def __init__(self, store):
         self.store = store
+        if store.ready:
+            return
         with store.connect() as c:
             c.executescript('''
               CREATE TABLE IF NOT EXISTS profile_grants(device_id TEXT PRIMARY KEY,token_hash TEXT UNIQUE,expires REAL);

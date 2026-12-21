@@ -39,11 +39,17 @@ def _report_slow_write(opened, began, write, changed):
 
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, *, ready=False):
         self._board_ready = False
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        initialize(self)
+        self.ready = ready
+        self.starting = False
+        if ready:
+            from .database import require_current
+            require_current(self.path)
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            initialize(self)
         self._board_ready = True
 
     def rebuild_search_index(self):
@@ -56,6 +62,8 @@ class Store:
     @contextmanager
     def connect(self, write=False, *, read_only=False, board_snapshot=False):
         from .request_budget import DEADLINE, BudgetExceeded, remaining
+        if self.starting and not write:
+            read_only = True
         if write and (read_only or board_snapshot):
             raise ValueError("A read-only connection cannot start a write")
         deadline = DEADLINE.get()

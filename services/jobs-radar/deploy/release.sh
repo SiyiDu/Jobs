@@ -18,6 +18,32 @@ remote() {
     return
   fi
   [ -n "$HOST" ] || { echo 'Set JOBS_RADAR_HOST for the authorized deployment destination.' >&2; return 2; }; python3 "$ENTRY_DIR/host_command.py" --timeout 3600 -- ssh -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$KEY" "$HOST" "$@"; }
+if [ "$MODE" = --release-code ]; then
+  cd "$(git rev-parse --show-toplevel)"
+  ENTRY_DIR=$PWD/services/jobs-radar/deploy
+  BASE=$(remote cat "$LIVE/RELEASE")
+  [[ "$BASE" =~ ^[0-9a-f]{12}$ ]] || exit 1
+  PACKAGE=$(mktemp)
+  trap 'unlink "$PACKAGE"' EXIT
+  META=$(python3 "$ENTRY_DIR/code_release.py" package "$BASE" "$PACKAGE" "$@")
+  read -r SHA FULL_SHA HASH BYTES <<<"$META"
+  [[ "$SHA" =~ ^[a-f0-9]{12}$ && "$FULL_SHA" =~ ^[a-f0-9]{40}$ && "$HASH" =~ ^[a-f0-9]{64}$ ]] || exit 1
+  echo "Checked $SHA against $BASE in ${SECONDS}s ($BYTES bytes)"
+  # Keep the source private until the complete compressed archive is verified.
+  STAGE=$STAGE_ROOT/import-$FULL_SHA-$(python3 -c 'import secrets;print(secrets.token_hex(6))')
+  remote "umask 077; mkdir $STAGE && cat > $STAGE.tar.gz" < "$PACKAGE"
+  remote bash -s -- "$LIVE" "$STAGE" "$ARCHIVE" "$SHA" "$FULL_SHA" "$BASE" "$HASH" <<'SWITCH'
+set -euo pipefail
+live=$1 stage=$2 archive=$3 short=$4 commit=$5 base=$6 hash=$7
+test "$(sha256sum < "$stage.tar.gz" | cut -d' ' -f1)" = "$hash"
+tar -xzf "$stage.tar.gz" -C "$stage"
+unlink "$stage.tar.gz"
+echo "$short" > "$stage/RELEASE"
+exec bash "$stage/deploy/switch_release.sh" "$short" "$live" "$stage" "$archive" "" "code=$base:$commit"
+SWITCH
+  echo "Code release total ${SECONDS}s"
+  exit 0
+fi
 case "$MODE" in --build-web|--verify-web|--release-web|--rollback-web|--web-status)
   exec node "$ENTRY_DIR/web_release.mjs" "$MODE" "$@";;
 esac

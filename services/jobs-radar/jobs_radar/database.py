@@ -134,3 +134,22 @@ def fill_search_index(c):
             coalesce(json_extract(payload,'$.active'),1),coalesce(json_extract(payload,'$.visible'),1),
             json_extract(payload,'$.posted_at') FROM observations
             WHERE present=1 OR stream NOT IN ('simplify:newgrad','simplify:internship')""")
+
+
+def require_current(path):
+    """A normal deployment only reads schema metadata. Never create a missing DB."""
+    import sqlite3
+    from contextlib import closing
+    from .application_storage import VERSION as ledger
+    from .board_index import VERSION as board
+    from .release_compatibility import APPLICATIONS, SUBMISSIONS, DIAGNOSTICS
+
+    with closing(sqlite3.connect(path.resolve(strict=True).as_uri() + '?mode=ro', uri=True)) as c:
+        for table, column, versions in (
+            ('schema_migrations', 'name', (APPLICATIONS, SUBMISSIONS, ledger, 'profile-tags-v1')),
+            ('diagnostic_migrations', 'name', (DIAGNOSTICS,)),
+            ('board_index_version', 'version', (board,)),
+        ):
+            for version in versions:
+                if not c.execute(f'SELECT 1 FROM {table} WHERE {column}=?', (version,)).fetchone():
+                    raise ValueError(f'Full migration required for {version}')

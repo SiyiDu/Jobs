@@ -161,6 +161,8 @@ class BrowserControl:
     def __init__(self, store, clock=None, *, allow_commands=True):
         self.store, self.clock = store, clock or (lambda: int(time.time() * 1000))
         self.allow_commands = allow_commands
+        if store.ready:
+            return
         with store.connect() as c:
             c.executescript('''
               CREATE TABLE IF NOT EXISTS browser_control_sessions(device TEXT,session TEXT,active INTEGER,seen INTEGER,pages TEXT,

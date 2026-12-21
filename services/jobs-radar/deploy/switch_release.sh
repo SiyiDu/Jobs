@@ -21,6 +21,14 @@ if [[ "$FORCE_PAUSE" =~ ^replace-web=([a-f0-9]{32})$ ]]; then
   REPLACE_WEB=${BASH_REMATCH[1]}
   FORCE_PAUSE=${7:-}
 fi
+CODE_BASE=
+FAST=0
+if [[ "$FORCE_PAUSE" =~ ^code=([a-f0-9]{12}):([a-f0-9]{40})$ ]]; then
+  CODE_BASE=${BASH_REMATCH[1]}
+  CODE_COMMIT=${BASH_REMATCH[2]}
+  FORCE_PAUSE=
+  FAST=1
+fi
 EXPECTED_WEB=
 IMAGE_PREFIX=${JOBS_RELEASE_IMAGE_PREFIX:-jobs-radar}
 PROJECT=${JOBS_RELEASE_COMPOSE_PROJECT:-jobs-radar}
@@ -72,7 +80,7 @@ cd "$LIVE"
 HOST_ROOT=$(dirname "$LIVE")
 if [ -n "$REHEARSAL_ROOT" ]; then HOST_ROOT=$(dirname "$(dirname "$REHEARSAL_ROOT")"); fi
 exec 8>"$HOST_ROOT/.jobs-radar-release-host.lock"
-flock -n 8 || { echo 'Another host release/helper transaction is active' >&2; exit 1; }
+if [ "$FAST" = 1 ]; then flock -w 90 8; else flock -n 8; fi || { echo 'Another host release/helper transaction is active' >&2; exit 1; }
 exec 9>"$LIVE/.release.lock"
 flock -n 9 || { echo 'Another release is active' >&2; exit 1; }
 # Kept outside code snapshots and database backups; mounted read-only by mcp.
@@ -88,10 +96,27 @@ CURRENT=$(docker image inspect "$IMAGE_PREFIX:0.1.0" --format '{{index .Config.L
 CURRENT_IMAGE_ID=$(docker image inspect "$IMAGE_PREFIX:0.1.0" --format '{{.Id}}')
 PREVIOUS_IMAGE=$(docker image inspect "$IMAGE_PREFIX:previous" --format '{{.Id}}' 2>/dev/null || true)
 [[ "$CURRENT" =~ ^[a-f0-9]{12,40}$ ]] || { echo 'Current image has no verified release identity' >&2; exit 1; }
-[ "$(cat RELEASE)" = "$CURRENT" ] || { echo 'Live code does not match the running image; inspect before releasing.' >&2; exit 1; }
+[ -f RUNTIME ] || [ "$(cat RELEASE)" = "$CURRENT" ] || { echo 'Live code does not match the running image; inspect before releasing.' >&2; exit 1; }
+CURRENT_RUNTIME=$CURRENT
+if [ -f RUNTIME ]; then
+  [ "$(cat RUNTIME)" = "$CURRENT_RUNTIME" ] && [ -f compose.override.yaml ] || exit 1
+  CURRENT=$(cat RELEASE)
+  [[ "$CURRENT" =~ ^[a-f0-9]{12}$ ]] || exit 1
+  [ "$(docker inspect -f '{{index .Config.Labels "release"}}' "$PROJECT-mcp-1")" = "$CURRENT" ] || exit 1
+fi
 MODE=release
 TARGET=$REQUEST
-HELPER=$IMAGE_PREFIX:$TARGET
+TARGET_RUNTIME=$TARGET
+if [ "$FAST" = 1 ]; then
+  [ -z "$REHEARSAL_ROOT" ] && [ "$CURRENT" = "$CODE_BASE" ] || { echo 'Production changed. Rebase before retrying.' >&2; exit 1; }
+  [ "$(docker inspect -f '{{.Image}}' "$PROJECT-mcp-1")" = "$CURRENT_IMAGE_ID" ] || exit 1
+  grep -q 'JOBS_DATABASE_MODE: ready' compose.yaml || { echo 'Install a full runtime first' >&2; exit 1; }
+  TARGET_RUNTIME=$CURRENT_RUNTIME
+  EXPECTED_IMAGE_ID=$CURRENT_IMAGE_ID
+  python3 "$DRIVER_DIR/code_release.py" mount "$STAGE" "$TARGET" "$TARGET_RUNTIME" "$CODE_COMMIT"
+  docker compose -f "$STAGE/compose.yaml" -f "$STAGE/compose.override.yaml" config --quiet
+fi
+HELPER=$IMAGE_PREFIX:$TARGET_RUNTIME
 HELPER_ID=$EXPECTED_IMAGE_ID
 if [ "$REQUEST" = --rollback ]; then
   MODE=rollback
@@ -106,34 +131,41 @@ if [ "$REQUEST" = --rollback ]; then
   EXPECTED_IMAGE_ID=${ROLLBACK[2]}
   CODE_DIGEST=${ROLLBACK[3]}
   [[ "$TARGET" =~ ^[a-f0-9]{12,40}$ && "$TARGET_CODE" = "$ARCHIVE"/code-*.tgz && -f "$TARGET_CODE" ]] || exit 1
-  [ "$(docker image inspect "$IMAGE_PREFIX:previous" --format '{{index .Config.Labels "release"}}')" = "$TARGET" ] || exit 1
+  TARGET_RUNTIME=$(docker image inspect "$IMAGE_PREFIX:previous" --format '{{index .Config.Labels "release"}}')
   [[ "$EXPECTED_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ && "$CODE_DIGEST" =~ ^[a-f0-9]{64}$ ]] || exit 1
   [ "$PREVIOUS_IMAGE" = "$EXPECTED_IMAGE_ID" ] || { echo 'Recorded rollback image changed' >&2; exit 1; }
   [ "$(sha256sum < "$TARGET_CODE" | awk '{print $1}')" = "$CODE_DIGEST" ] || { echo 'Recorded rollback archive changed' >&2; exit 1; }
   [ "$(tar -xOf "$TARGET_CODE" ./RELEASE)" = "$TARGET" ] || { echo 'Rollback archive belongs to another commit' >&2; exit 1; }
+  if [ "$TARGET_RUNTIME" != "$TARGET" ]; then
+    [ "$(tar -xOf "$TARGET_CODE" ./RUNTIME)" = "$TARGET_RUNTIME" ] || exit 1
+    [ -d "$(dirname "$STAGE")/code-$TARGET" ] || exit 1
+  fi
+  if [ "$EXPECTED_IMAGE_ID" = "$CURRENT_IMAGE_ID" ] && { [ -f RUNTIME ] || [ "$TARGET_RUNTIME" != "$TARGET" ]; }; then
+    FAST=1
+  fi
   schema() { helper_cli run --image "$1" --image-id "$2" -- -c 'import importlib.util,json; s=importlib.util.find_spec("jobs_radar.release_compatibility"); print(json.dumps(__import__("jobs_radar.release_compatibility",fromlist=["data_contract"]).data_contract(),sort_keys=True) if s else "pre-contract")'; }
   [ "$(schema "$IMAGE_PREFIX:0.1.0" "$CURRENT_IMAGE_ID")" = "$(schema "$IMAGE_PREFIX:previous" "$PREVIOUS_IMAGE")" ] || {
     echo 'The previous image cannot read this database. Restore/replay must be rehearsed separately; no live image or data changed.' >&2
     exit 1
   }
-  HELPER=$IMAGE_PREFIX:$CURRENT
+  HELPER=$IMAGE_PREFIX:$CURRENT_RUNTIME
   HELPER_ID=$CURRENT_IMAGE_ID
 fi
 [[ "$TARGET" =~ ^[a-f0-9]{12,40}$ ]] || exit 1
 [[ "$EXPECTED_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'An explicit immutable candidate image ID is required' >&2; exit 1; }
-[ "$(docker image inspect "$IMAGE_PREFIX:$TARGET" --format '{{.Id}}')" = "$EXPECTED_IMAGE_ID" ] || { echo 'Candidate image tag changed after preflight' >&2; exit 1; }
-[ "$(docker image inspect "$IMAGE_PREFIX:$TARGET" --format '{{index .Config.Labels "release"}}')" = "$TARGET" ] || { echo 'Candidate image commit mismatch' >&2; exit 1; }
+[ "$(docker image inspect "$IMAGE_PREFIX:$TARGET_RUNTIME" --format '{{.Id}}')" = "$EXPECTED_IMAGE_ID" ] || { echo 'Candidate image tag changed after preflight' >&2; exit 1; }
+[ "$(docker image inspect "$IMAGE_PREFIX:$TARGET_RUNTIME" --format '{{index .Config.Labels "release"}}')" = "$TARGET_RUNTIME" ] || { echo 'Candidate image commit mismatch' >&2; exit 1; }
 if [ "$TARGET" = "$CURRENT" ] && [ "$EXPECTED_IMAGE_ID" != "$CURRENT_IMAGE_ID" ]; then
   echo 'The same commit already identifies a different image; refused immutable release identity change.' >&2
   exit 1
 fi
-docker tag "$CURRENT_IMAGE_ID" "$IMAGE_PREFIX:$CURRENT"
+docker tag "$CURRENT_IMAGE_ID" "$IMAGE_PREFIX:$CURRENT_RUNTIME"
 
 
 helper() { helper_cli run --image "$HELPER" --image-id "$HELPER_ID" --memory 768 --mount "$LIVE/data:/data" -- "$@"; }
 # Fail before taking any copy or pausing anything. Execute the current driver's
 # stdlib-only check even when rollback uses an older image.
-helper_cli run --image "$HELPER" --image-id "$HELPER_ID" --memory 768 --mount "$LIVE/data:/data:ro" -- -c "$(cat "$DRIVER_DIR/../jobs_radar/capacity.py")" /data/jobs.sqlite /data/migrations
+[ "$FAST" = 1 ] || helper_cli run --image "$HELPER" --image-id "$HELPER_ID" --memory 768 --mount "$LIVE/data:/data:ro" -- -c "$(cat "$DRIVER_DIR/../jobs_radar/capacity.py")" /data/jobs.sqlite /data/migrations
 # Copies and digests run this driver's stdlib-only tool, whatever the image.
 snapshot_tool() { helper_cli run --image "$HELPER" --image-id "$HELPER_ID" --memory 768 --timeout 900 --mount "$LIVE/data:/data" -- -c "$(cat "$DRIVER_DIR/release_snapshot.py")" "$@"; }
 sha_of() { python3 -c 'import json,sys; print(json.loads(sys.stdin.read().strip().splitlines()[-1])["sha256"])'; }
@@ -214,7 +246,7 @@ recover() {
   echo "Release recovery started after ${SECONDS}s in stage" >&2
   trap - ERR
   helper_cli cleanup --name "$PROBE" || return 1
-  if [ "$ACTIVATED" = 1 ]; then
+  if [ "$ACTIVATED" = 1 ] && [ "$FAST" != 1 ]; then
     docker compose stop mcp </dev/null || true
     echo 'Activation needs review; writes may have resumed, so no database was rolled back.' >&2
     return 1
@@ -230,7 +262,7 @@ recover() {
   docker tag "$CURRENT_IMAGE_ID" "$IMAGE_PREFIX:0.1.0" || return 1
   if [ -n "$PREVIOUS_IMAGE" ]; then docker tag "$PREVIOUS_IMAGE" "$IMAGE_PREFIX:previous" || return 1; fi
   if [ -f "$ARCHIVE/rollback-target-$RUN" ]; then cp "$ARCHIVE/rollback-target-$RUN" .rollback-target || return 1; fi
-  private_probe "$CURRENT" "$CURRENT_IMAGE_ID" || return 1
+  [ "$FAST" = 1 ] || private_probe "$CURRENT" "$CURRENT_IMAGE_ID" || return 1
   # Old images do not honor maintenance. Once the port is opened, any writes
   # must be retained even if subsequent public verification fails.
   docker compose up -d --no-build mcp </dev/null || return 1
@@ -241,13 +273,18 @@ recover() {
 private_probe() {
   local expected=$1 image_id=$2 data=${3:-$LIVE/data} database=${4:-/data/jobs.sqlite} ready=0
   local web_args=()
+  local code_args=()
+  if { [ "$expected" = "$CURRENT" ] && [ "$CURRENT_RUNTIME" != "$CURRENT" ]; } ||
+     { [ "$expected" = "$TARGET" ] && [ "$TARGET_RUNTIME" != "$TARGET" ]; }; then
+    code_args=(--mount "$(dirname "$STAGE")/code-$expected:/code:ro" --env PYTHONPATH=/code --env PYTHONSAFEPATH=1)
+  fi
   if [ -z "$REHEARSAL_ROOT" ]; then
     web_args=(--mount "$LIVE/.web:/web:ro" --env JOBS_WEB_ROOT=/web)
   fi
   # No ports and no Docker network: even a pre-maintenance image cannot receive
   # owner/plugin traffic while startup and packaged routes are being checked.
-  helper_cli start --name "$PROBE" --image "$IMAGE_PREFIX:$expected" --image-id "$image_id" --mount "$data:/data" "${web_args[@]}" \
-    --env JOBS_DB="$database" --env JOBS_ORIGIN=https://jobs.siyidu.com \
+  helper_cli start --name "$PROBE" --image "$IMAGE_PREFIX:$expected" --image-id "$image_id" --mount "$data:/data" "${web_args[@]}" ${code_args[@]+"${code_args[@]}"} \
+    --env JOBS_BROWSER_OBSERVE_ENABLED=1 --env JOBS_BROWSER_CONTROL_ENABLED=1 --env JOBS_DB="$database" --env JOBS_ORIGIN=https://jobs.siyidu.com \
     --env JOBS_HOST=127.0.0.1 --env JOBS_PORT=8796 -- -m jobs_radar.cli serve >/dev/null || return 1
   for i in $(seq 1 30); do
     if docker exec "$PROBE" python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8796/healthz", timeout=3).close()' >/dev/null 2>&1; then
@@ -312,19 +349,35 @@ if [ "$MODE" = release ] && [ -z "$REHEARSAL_ROOT" ] && { [ -f .web/state.json ]
   echo "Expected website: $EXPECTED_WEB"
 fi
 step_time preflight
-echo "Checking $TARGET on a snapshot while the website stays up"
 mkdir -p "$ARCHIVE"
-snapshot_tool copy /data/jobs.sqlite "$SNAPSHOT" --check >/dev/null
-if [ "$MODE" = release ]; then
-  helper /app/deploy/migrate_release.py "$SNAPSHOT" --report "$RECOVERY/format-check.json" >/dev/null
-fi
 tar czf "$CODE_BACKUP" --exclude=./data --exclude='./.*' .
-TRIAL_OPEN=1
-snapshot_tool copy "$SNAPSHOT" "$TRIAL" >/dev/null
-BEFORE=$(snapshot_tool digest "$TRIAL" | sha_of)
-private_probe "$TARGET" "$EXPECTED_IMAGE_ID" "$LIVE/data/migrations/$RUN" /data/trial.sqlite
-AFTER=$(snapshot_tool digest "$TRIAL" --remove | sha_of)
-TRIAL_OPEN=0
+if [ "$FAST" = 1 ]; then
+  # Use the candidate interpreter and code. SQLite opens in mode=ro, including
+  # when the WAL requires writable shared memory. No trial DB or migration.
+  args=()
+  if [ "$TARGET_RUNTIME" != "$TARGET" ]; then
+    args=(--mount "$(dirname "$STAGE")/code-$TARGET:/code:ro" --env PYTHONPATH=/code --env PYTHONSAFEPATH=1)
+  fi
+  helper_cli run --image "$HELPER" --image-id "$HELPER_ID" --mount "$LIVE/data:/data" ${args[@]+"${args[@]}"} -- -c '
+from pathlib import Path
+from jobs_radar.database import require_current
+require_current(Path("/data/jobs.sqlite"))'
+  BEFORE=compatible
+  AFTER=compatible
+  echo "Code preflight ${SECONDS}s, reusing runtime $TARGET_RUNTIME"
+else
+  echo "Checking $TARGET on a snapshot while the website stays up"
+  snapshot_tool copy /data/jobs.sqlite "$SNAPSHOT" --check >/dev/null
+  if [ "$MODE" = release ]; then
+    helper /app/deploy/migrate_release.py "$SNAPSHOT" --report "$RECOVERY/format-check.json" >/dev/null
+  fi
+  TRIAL_OPEN=1
+  snapshot_tool copy "$SNAPSHOT" "$TRIAL" >/dev/null
+  BEFORE=$(snapshot_tool digest "$TRIAL" | sha_of)
+  private_probe "$TARGET" "$EXPECTED_IMAGE_ID" "$LIVE/data/migrations/$RUN" /data/trial.sqlite
+  AFTER=$(snapshot_tool digest "$TRIAL" --remove | sha_of)
+  TRIAL_OPEN=0
+fi
 
 # 2. A version that changes stored data when it starts gets paused writers and
 #    a fresh snapshot taken with the website stopped, right before the change.
@@ -394,9 +447,4 @@ mv .rollback-target.pending .rollback-target
 helper -c 'from pathlib import Path; Path("/data/.release-maintenance").unlink()'
 trap - ERR
 echo "Released $TARGET (previous: $CURRENT; mode: $MODE; writers: $([ "$PAUSE" = 1 ] && echo paused || echo kept); website paused $(( $(date +%s) - PAUSED_AT )) s)"
-# Retire superseded copies only once the new rollback pair is recorded. Still
-# under both locks; a failure here never undoes the release.
-if [ "$MODE" = release ] && [ -z "$REHEARSAL_ROOT" ]; then
-  sudo -n python3 "$DRIVER_DIR/prune_releases.py" --live "$LIVE" --stage "$(dirname "$STAGE")" --archive "$ARCHIVE" --apply \
-    || echo 'Release is complete, but retention cleanup failed; inspect with release.sh --prune.' >&2
-fi
+# Daily backup owns retention. No database scan under the activation lock.

@@ -126,6 +126,8 @@ def structures(page):
 class QuestionCorpus:
     def __init__(self, store):
         self.store = store
+        if store.ready:
+            return
         with store.connect(True) as c:
             c.executescript('''
                 CREATE TABLE IF NOT EXISTS corpus_pages(id TEXT PRIMARY KEY,payload BLOB NOT NULL,created REAL NOT NULL);

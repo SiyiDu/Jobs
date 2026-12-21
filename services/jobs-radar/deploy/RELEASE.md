@@ -5,6 +5,33 @@ Production never builds an image. Local builds never contact SSH.
 
 See [private corpus replay](../../../extensions/speedyapply-local/source/REPRODUCTION.md#private-question-corpus) for separate authorized checks.
 
+## Routine backend changes
+
+Use a clean checkout descending from the current production RELEASE.
+Keep the deployment host and identity in the private workspace environment.
+
+    bash services/jobs-radar/deploy/release.sh --release-code tests/test_public_posting_identity.py
+
+The command checks the exact commit, runs Ruff, startup and focused tests,
+uploads one compressed archive and checks the live base again under the host
+lock. Changed and same-name test modules run automatically. Supply additional
+service-relative test paths for the affected behavior. Rebase on a stale base.
+Only committed Python/JSON business changes with a compatible website,
+storage and runtime qualify. Use full release for migrations, changed write
+formats, dependency changes or incompatible behavior, even if a diff looks small.
+
+The full image contains the runtime, bootstrap code and bundled website.
+Code releases mount a versioned read-only directory at /code for the server,
+collector and admin. RELEASE and the container label identify code. RUNTIME
+and the image label identify the base. Running collectors keep their original
+mount. Normal Compose startup opens an existing, version-checked database.
+Initial installation and full-release probes run the initialization/migrations.
+Ordinary switches and same-runtime rollbacks never restore data. A failed
+compatible switch restores the previous code under maintenance. Check health,
+website selection, code identity and relevant real behavior after deployment.
+Use the existing --rollback entrypoint. Full builds retain complete regression
+checks and the snapshot and migration rehearsal described below.
+
 ## Independent website releases
 
 The repository stays together. Website-only changes have their own immutable
@@ -89,7 +116,7 @@ Public pushes and pull requests run the credential-free checks in
 [checks.yml](../../../.github/workflows/checks.yml). The private build checks public main hourly. [Changed paths](build_scope.py)
 select the extension, service or website. Shared inputs trigger all three.
 Manual **Trusted Jobs build** uses the same scope unless **full** is selected.
-Run `npm run update` locally for extension tests and installation. The private
+Run focused extension tests separately. Use `npm run build` to rebuild the local Chrome directory. The private
 extension job runs the build only, checks the manifest identity, version,
 referenced files and ZIP integrity, and publishes the archive with a checksum.
 This also applies to full builds. Service and website jobs retain their checks.
@@ -284,11 +311,11 @@ deadline; other auxiliary jobs keep the 5-minute default. CPU and memory limits 
 ## Extension and service order
 
 A release that adds request fields or management documents ships the service
-first, then the extension (`npm run update` in `extensions/speedyapply-local`
+first, then the extension (`npm run build` in `extensions/speedyapply-local`
 and a reload), before the person uses the new website controls. Until the
 extension is reloaded, an older extension ignores what it does not know (it
 still binds a job through `jobsKindProfiles`, the tag defaults' projection). The extension tolerates an older service, so a parallel
-`npm run update` before the release, or `--rollback` after one, keeps filling:
+`npm run build` before the release, or `--rollback` after one, keeps filling:
 answer requests drop to answer protocol 3 (a stale saved answer is asked anew),
 and receipts are resent without their Profile snapshot
 (`profile_version`, `resume_name`, `resume_sha256`).
@@ -302,11 +329,11 @@ the older 投递资料对应 card wrote become the tags' defaults at the next st
 
 ## Release retention
 
-Every release writes a full pre-change database copy, a code archive, a staged
-source tree, an import folder and a commit image tag. Daily backups keep three
-(`prune_backups.py`); these per-release copies are bounded by
-`prune_releases.py`, which a completed release runs under its locks after the
-new rollback pair is recorded. Failed releases and rollbacks remove nothing.
+Full releases create database snapshots. Routine code releases create only
+a code archive and versioned code directory. The daily backup job keeps three
+scheduled backups and runs release retention under both locks. It checks
+retained databases before retiring an older database. Activation never waits
+for its own cleanup. Use the dry run below for capacity review.
 A trial copy left by an interrupted release is never a recovery point; retention
 always removes it.
 

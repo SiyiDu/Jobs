@@ -83,8 +83,11 @@ def main():
     if args.command == 'posting-removals':
         print(json.dumps(posting_removals(args.db), ensure_ascii=False, indent=2))
         return
-    store = Store(args.db)
-    if os.name != "nt":
+    # Full-release probes and first installation own migrations. The regular
+    # Compose services (including collector and admin) open an existing DB.
+    ready = os.environ.get('JOBS_DATABASE_MODE') == 'ready'
+    store = Store(args.db, ready=ready)
+    if not ready and os.name != "nt":
         os.chmod(args.db, 0o600)
     if args.command in {'refresh-workday-identities', 'refresh-posting-identities'}:
         import httpx
@@ -164,7 +167,12 @@ def main():
     else:
         from .server import create_server
         import uvicorn
+        if not ready:
+            from .screening_progress import ScreeningProgress
+            ScreeningProgress(store)
+        store.starting = ready
         server = create_server(store)
+        store.starting = False
         uvicorn.run(server.streamable_http_app(), host=os.environ.get("JOBS_HOST", "127.0.0.1"), port=int(os.environ.get("JOBS_PORT", "8796")),
                     access_log=False, log_level="warning", proxy_headers=False)
 

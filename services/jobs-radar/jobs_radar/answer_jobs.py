@@ -54,8 +54,11 @@ class AnswerJobs:
         self.receipts = store.path.with_name(store.path.name + '.answer-jobs')
         self.receipts.mkdir(mode=0o700, exist_ok=True)
         pending = [p for p in self.receipts.glob('*.pending') if p.is_file() and not p.is_symlink()]
+        if store.ready and not pending:
+            return
         with store.connect(True) as c:
-            c.execute('CREATE TABLE IF NOT EXISTS answer_jobs(id TEXT PRIMARY KEY,digest TEXT NOT NULL,created REAL NOT NULL,state TEXT NOT NULL,result TEXT)')
+            if not store.ready:
+                c.execute('CREATE TABLE IF NOT EXISTS answer_jobs(id TEXT PRIMARY KEY,digest TEXT NOT NULL,created REAL NOT NULL,state TEXT NOT NULL,result TEXT)')
             # A crash may leave a receipt on either side of COMMIT. A stored
             # result always wins, even if its receipt survived too.
             for path in pending:

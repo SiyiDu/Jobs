@@ -32,6 +32,8 @@ class OwnerOAuth(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToke
         self.store, self.origin = store, origin.rstrip("/")
         self.issuer = self.origin + "/"  # Match the SDK's AnyHttpUrl metadata serialization exactly.
         self.resource = self.origin + "/mcp"
+        if store.ready:
+            return
         with store.connect() as c:
             c.executescript("""
             CREATE TABLE IF NOT EXISTS oauth_clients(id TEXT PRIMARY KEY,payload TEXT,created REAL);

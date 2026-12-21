@@ -392,6 +392,8 @@ def pin(c, history_id, case_ref=None):
 class Diagnostics:
     def __init__(self, store, clock=None):
         self.store, self.clock = store, clock or (lambda: int(time.time() * 1000))
+        if store.ready:
+            return
         with store.connect() as c:
             initialize(c)
 

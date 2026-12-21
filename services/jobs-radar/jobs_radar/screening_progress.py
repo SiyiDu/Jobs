@@ -14,6 +14,8 @@ from .screening_policy import KINDS, RULES
 class ScreeningProgress:
     def __init__(self, store):
         self.store = store
+        if store.ready:
+            return
         with store.connect() as c:
             c.executescript('''
                 CREATE TABLE IF NOT EXISTS screening_checkpoint(

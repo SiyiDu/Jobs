@@ -58,6 +58,8 @@ def valid_posting_target(page_url, posting_url, code):
 class JobAvailability:
     def __init__(self, store):
         self.store = store
+        if store.ready:
+            return
         with store.connect() as c:
             c.execute('''CREATE TABLE IF NOT EXISTS job_availability_events(
               event_id TEXT PRIMARY KEY,device_id TEXT,checksum TEXT,payload TEXT,

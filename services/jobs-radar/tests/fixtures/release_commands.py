@@ -116,7 +116,7 @@ def execute():
         elif args[0] == 'xzf':
             copy_code(Path(str(local(args[1])) + '.contents'), local(args[3]))
         elif args[0] == '-xOf':
-            print((Path(str(local(args[1])) + '.contents') / 'RELEASE').read_text())
+            print((Path(str(local(args[1])) + '.contents') / args[2]).read_text())
         else:
             raise ValueError(args)
         return
@@ -144,7 +144,7 @@ def execute():
         if container['payload'][:3] == ['-m', 'jobs_radar.cli', 'serve']:
             translated[1:1] = ['--name', container['Name'][1:], '--network', 'none']
         args[:] = translated
-    if args[0] == 'compose' and 'config' in args:
+    if args[0] == 'compose' and 'config' in args and '--quiet' not in args:
         print((root / 'compose.yaml').read_text())
         return
     if args[:2] == ['image', 'inspect']:
@@ -166,7 +166,10 @@ def execute():
         return
     elif args[0] == 'inspect':
         if '-f' in args:
-            print('healthy' if 'Health' in args[2] else state['active'])
+            if args[2] == '{{.Image}}':
+                print('sha256:' + hashlib.sha256(state['images'][image_prefix + ':0.1.0'].encode()).hexdigest())
+            else:
+                print('healthy' if 'Health' in args[2] else state['active'])
         else:
             print(json.dumps([container for container in state.get('containers', {}).values()
                               if args[1] in (container['Id'], container['Name'][1:])]))
@@ -179,11 +182,15 @@ def execute():
             fail('website_mismatch')
         if state.get('probe') == 'bbbbbbbbbbbb' and 'for path' in args[-1]:
             fail('probe')
+    elif args[:2] == ['compose', '-f'] and args[-2:] == ['config', '--quiet']:
+        return
     elif args[:2] == ['compose', 'stop']:
         state['running'] = False
     elif args[:2] == ['compose', 'up']:
         state['running'] = True
         state['active'] = state['images'][image_prefix + ':0.1.0']
+        if (live / 'compose.override.yaml').is_file():
+            state['active'] = json.loads((live / 'compose.override.yaml').read_text())['services']['mcp']['labels']['release']
         if state.get('write_on_start') == state['active']:
             (data / 'jobs.sqlite').write_text('accepted owner write after public start')
             state['accepted_write'] = True
@@ -216,6 +223,8 @@ def execute():
             script = payload[1]
             if 'Release snapshot tool' in script:
                 snapshot(payload[2:])
+            elif 'require_current' in script:
+                fail('incompatible_schema')
             elif 'HEADROOM_BYTES' in script:
                 fail('capacity')
                 print('{"passed":true}')
