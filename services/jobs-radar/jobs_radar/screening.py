@@ -127,3 +127,30 @@ def reopen_automatic_reviews(connection):
         connection.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening_policy_reopen','owner-policy-update',?,?)",
             (row['job_id'],now,json.dumps({'kind':row['kind'],'policy':POLICY,'previous_version':row['version']})))
     connection.execute("INSERT INTO audit(event,actor,created,payload) VALUES('screening_policy_backfill','owner-policy-update',?,?)",(now,POLICY))
+
+
+def replay_unread(connection, facts_policy):
+    """One fallback pass per policy on waiting roles without a current JD verdict."""
+    from .screening_policy import POLICY
+    key = POLICY + ':' + facts_policy
+    event = 'screening_unread_replay'
+    if connection.execute('SELECT 1 FROM audit WHERE event=? AND payload=?', (event, key)).fetchone():
+        return 0
+    rows = connection.execute("""SELECT q.job_id,q.kind,q.version FROM board_jobs b
+        JOIN applications a ON a.job_id=b.job_id
+        JOIN job_screening q ON q.job_id=b.job_id AND q.kind=b.kind
+        WHERE b.active=1 AND b.foreign_only=0 AND a.status='not_started' AND a.version=0
+          AND q.state IN ('keep','review') AND q.manual_keep=0
+          AND NOT EXISTS (SELECT 1 FROM job_details d WHERE d.job_id=b.job_id AND d.status='ok'
+              AND d.url=json_extract(b.payload,'$.apply_url') AND d.facts_policy=?
+              AND json_extract(d.facts,'$.exclusion') IS NOT NULL)""", (facts_policy,)).fetchall()
+    now = time.time()
+    for job_id, kind, version in rows:
+        connection.execute("""UPDATE job_screening SET state='pending',reason='',detail='无当前 JD 判断，按来源重新初筛',
+            evidence='[]',reviewed_at=?,expires_at=NULL,version=version+1 WHERE job_id=? AND kind=?""",
+            (now, job_id, kind))
+        connection.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening_policy_reopen','owner-policy-update',?,?)",
+                           (job_id, now, json.dumps(dict(kind=kind, policy=key, previous_version=version))))
+    connection.execute("INSERT INTO audit(event,actor,created,payload) VALUES(?,'owner-policy-update',?,?)",
+                       (event, now, key))
+    return len(rows)

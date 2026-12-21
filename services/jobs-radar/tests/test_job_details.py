@@ -430,11 +430,11 @@ def test_an_unread_posting_is_read_again_when_its_apply_url_changes(tmp_path):
                       (GH + '3', GH + '2'))
         fetches.clear()
         assert run(store, client=web, model_client=ai)['fetched']['ok'] == 1
-    # A posting already read keeps its text when the link changes.
-    assert fetches == [api(1)]
+    # A changed URL needs fresh evidence even after an earlier success.
+    assert sorted(fetches) == sorted([api(1), api(3)])
     saved = details(store)
     assert saved[GH + '1']['status'] == 'ok' and saved[GH + '1']['attempts'] == 1 and saved[GH + '1']['facts_policy'] == POLICY
-    assert saved[GH + '2']['status'] == 'ok'
+    assert GH + '2' not in saved and saved[GH + '3']['facts'] is None
 
 
 def test_a_posting_the_model_cannot_read_does_not_hold_back_the_others(tmp_path):

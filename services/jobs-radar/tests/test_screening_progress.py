@@ -199,3 +199,20 @@ def test_daily_triage_includes_changed_tiktok_and_faang_without_company_exceptio
     s.ingest('simplify:newgrad',[{**old,'description':'Material update'}, {**tik,'description':'Material update'}, fresh],'changed')
     nxt=p.manage('begin')
     assert {r['company'] for r in b.queue('newgrad',run_id=nxt['id'])['jobs']}=={'Google','TikTok'}
+
+
+def test_reopened_old_job_enters_even_without_prior_admission(tmp_path):
+    from jobs_radar.screening import replay_unread
+    store = Store(tmp_path/'pending.sqlite')
+    progress = ScreeningProgress(store)
+    store.ingest('simplify:newgrad', [job('old')], 'initial')
+    progress.initialize(time.time())
+    run = progress.manage('begin')
+    assert not run['remaining']['newgrad']
+    progress.manage('complete', run['id'])
+    row = Board(store)._rows('newgrad')[0]
+    review(Board(store), row)
+    with store.connect(True) as c:
+        assert replay_unread(c, 'test') == 1
+        assert replay_unread(c, 'test') == 0
+    assert progress.manage('begin')['remaining']['newgrad'] == 1

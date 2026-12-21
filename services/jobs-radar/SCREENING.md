@@ -50,7 +50,19 @@ whitespace variants of a company name share a key; subsidiaries and merely
 similar names are not guessed to be the same employer. The previous per-job
 company cache is retained for recovery but is no longer read or written.
 
-After collection, Luna screens new/changed jobs in bounded batches.
+After collection, Luna screens new/changed jobs in bounded batches. Explicitly
+reopened pending reviews enter even if the source was seen before and a sync
+rule removed the job before its first batch. A dedicated doctoral title track
+counts as a requirement. Mixed or preferred degrees remain eligible.
+
+The existing posting extraction also returns one cited exclusion for required
+doctorates, postdoctoral appointments or out-of-scope primary duties. With
+JOBS_POSTING_REMOVAL_ENABLED=1, the same waiting-role protections apply.
+A matching JD can finish a pending review. Changed application URLs need a
+fresh read even after a successful fetch. Never apply old URL evidence.
+For a policy replay run job-details to drain extraction first, then screen
+--replay-unread for the remaining waiting roles. This queues the fallback once
+per policy pair. Resume with screen. It does not reopen the trash.
 
 ## Ranking
 

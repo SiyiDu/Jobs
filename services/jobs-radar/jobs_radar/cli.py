@@ -31,7 +31,9 @@ def main():
     collect.add_argument("--stream", action="append")
     screening = commands.add_parser('screen')
     screening.add_argument('--max-batches',type=int,default=20)
-    screening.add_argument('--backfill-company', action='store_true', help='Reevaluate existing unprocessed jobs')
+    replay = screening.add_mutually_exclusive_group()
+    replay.add_argument('--replay-unread', action='store_true', help='After job-details, rescreen waiting roles without a current posting verdict')
+    replay.add_argument('--backfill-company', action='store_true', help='Reevaluate existing unprocessed jobs')
     details=commands.add_parser('job-details')
     details.add_argument('--max-fetch',type=int,default=200)
     details.add_argument('--max-batches',type=int,default=20)
@@ -118,6 +120,11 @@ def main():
         from .luna_provider import failure_summary
         from .luna_screening import run
         try:
+            if args.replay_unread:
+                from .job_details import POLICY
+                from .screening import replay_unread
+                with store.connect(True) as c:
+                    print(json.dumps({'queued_unread': replay_unread(c, POLICY)}), flush=True)
             print(json.dumps(run(store,max_batches=args.max_batches,backfill_company=args.backfill_company)),flush=True)
         except Exception as exc:
             print(json.dumps(failure_summary(exc)),flush=True)

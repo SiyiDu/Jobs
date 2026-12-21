@@ -126,7 +126,7 @@ def _sources(c, job_id, kind, now):
         AND {scope} AND o.present=1 AND s.active=1 AND s.visible=1''', (job_id, kind, *values))]
 
 
-def _write(c, row, state, reason, detail, evidence, now):
+def _write(c, row, state, reason, detail, evidence, now, actor=ACTOR):
     token = fingerprint(_sources(c, row['job_id'], row['kind'], now))
     version = row['version'] or 0
     c.execute('''INSERT INTO job_screening VALUES(?,?,?,?,?,?,?,?,?,?,0)
@@ -135,9 +135,47 @@ def _write(c, row, state, reason, detail, evidence, now):
         expires_at=excluded.expires_at,version=excluded.version''',
         (row['job_id'], row['kind'], state, reason, detail, json.dumps(evidence, ensure_ascii=False), token, now,
          now + 86400 if state == 'trash' else None, version + 1))
-    payload = [row['job_id'], row['kind'], state, reason, detail, evidence, token, version, ACTOR]
+    payload = [row['job_id'], row['kind'], state, reason, detail, evidence, token, version, actor]
     c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening',?,?,?)",
-              (row['job_id'], ACTOR, now, json.dumps(payload, ensure_ascii=False)))
+              (row['job_id'], actor, now, json.dumps(payload, ensure_ascii=False)))
+
+
+SCREEN_ACTOR = 'posting-screening-rule'
+EXCLUSIONS = {'phd': ('phd', '要求博士学历或在读'), 'postdoc': ('phd', '博士后岗位'),
+              'off_target_role': ('off_target_role', '主要职责不符')}
+
+
+def screen_postings(c, facts_policy, now, on):
+    """Use the same cited facts as ranking, with no additional model call."""
+    reopened = removed = 0
+    for row in c.execute(_REMOVED, (SCREEN_ACTOR,)).fetchall():
+        if row['listed'] and (not on or not row['current_source']):
+            _write(c, row, 'pending', '', 'JD 来源变化或规则关闭，重新初筛。', [], now, SCREEN_ACTOR)
+            reopened += 1
+    if not on:
+        return removed, reopened
+    candidates = f"""SELECT b.job_id,b.kind,d.url,q.version,
+        json_extract(d.facts,'$.exclusion') AS exclusion,
+        json_extract(d.facts,'$.exclusion_quote') AS quote
+        FROM board_jobs b JOIN applications a ON a.job_id=b.job_id
+        JOIN job_details d ON d.job_id=b.job_id AND d.url=json_extract(b.payload,'$.apply_url')
+        LEFT JOIN job_screening q ON q.job_id=b.job_id AND q.kind=b.kind
+        WHERE b.active=1 AND b.foreign_only=0 AND {_UNTOUCHED}
+          AND coalesce(q.state,'')!='trash' AND coalesce(q.manual_keep,0)=0
+          AND d.status='ok' AND d.facts_policy=? AND d.text!=''
+          AND (json_extract(d.facts,'$.exclusion') IN ('phd','postdoc','off_target_role')
+               OR (q.state='pending' AND json_extract(d.facts,'$.exclusion')='none'))"""
+    when = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))
+    for row in c.execute(candidates, (facts_policy,)).fetchall():
+        if row['exclusion'] == 'none':
+            _write(c, row, 'keep', 'eligible', '已按当前 JD 复筛，未发现排除依据。', [], now, SCREEN_ACTOR)
+            continue
+        if not row['quote']: continue
+        reason, label = EXCLUSIONS[row['exclusion']]
+        evidence = [{'url': row['url'], 'quote': row['quote'], 'observed_at': when}]
+        _write(c, row, 'trash', reason, f"JD {label}，已按规则自动删除。", evidence, now, SCREEN_ACTOR)
+        removed += 1
+    return removed, reopened
 
 
 def apply(c, facts_policy, now=None, on=None):
@@ -153,7 +191,7 @@ def apply(c, facts_policy, now=None, on=None):
         """True or False once judged under the current policy, else None."""
         return _confirmed(*answers[quote]) if quote in answers else None
 
-    reopened = 0
+    removed, reopened = screen_postings(c, facts_policy, now, on)
     for row in c.execute(_REMOVED, (ACTOR,)).fetchall():
         if not row['listed']: continue
         if not on:
@@ -166,7 +204,6 @@ def apply(c, facts_policy, now=None, on=None):
     if not on:
         return {'removed': 0, 'reopened': reopened}
     observed_at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))
-    removed = 0
     for row in c.execute(_CANDIDATES, (facts_policy,)).fetchall():
         if not confirmed(row['quote']): continue
         label = SPONSORSHIP_CAUTIONS[row['sponsorship']]

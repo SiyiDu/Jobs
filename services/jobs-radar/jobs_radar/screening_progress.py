@@ -149,7 +149,9 @@ class ScreeningProgress:
                 newly_seen = checkpoint['initialized'] and not old
                 bootstrap = not checkpoint['initialized'] and (r['added_at']>=checkpoint['cutoff'] or r['review'])
                 if ((r['id'],r['kind']) in rechecks or
-                        self.pending(r) and (changed or newly_seen or bootstrap or (r['id'],r['kind']) in admitted
+                        self.pending(r) and (changed or newly_seen or bootstrap
+                                             or (r['review'] and r['review']['state']=='pending')
+                                             or (r['id'],r['kind']) in admitted
                                              or backfill_company)):
                     c.execute('INSERT INTO screening_batch_items VALUES(?,?,?)',(run_id,r['id'],r['kind']))
                     selected.append(r)

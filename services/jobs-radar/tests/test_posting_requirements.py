@@ -168,7 +168,8 @@ def test_a_removal_is_reopened_when_the_role_changes_source_and_its_new_posting_
     assert read['fetched']['ok'] == 1 and read['extracted'] == 1 and len(prompts) == 1 and read['removed'] == 0
     saved = details(store)[GH + '9']
     assert saved['facts_policy'] == FACTS and json.loads(saved['facts'])['sponsorship'] == 'unstated'
-    assert reviews(store)[job_id]['state'] == 'pending'
+    assert reviews(store)[job_id]['state'] == 'keep'
+    assert actors(store, job_id)[-1] == posting_requirements.SCREEN_ACTOR
 
 
 def test_other_removals_are_left_alone(tmp_path):
@@ -195,3 +196,28 @@ def test_the_confirmation_policy_covers_its_wording():
     assert 'marks the role as offering no sponsorship' in requirement and 'now and in the future' in requirement
     assert 'leaving open who can be hired' in other and 'such as being authorized to work in the US' in other
     assert posting_requirements.REASONS == {'no_sponsorship': 'no_sponsorship', 'citizen_or_clearance': 'citizenship'}
+
+
+def test_changed_success_url_is_reread_and_same_extraction_excludes_doctorate(tmp_path):
+    store = seed(tmp_path, [GH + '1'])
+    quote = 'Currently enrolled in a Doctorate degree program'
+    reply = item(exclusion='phd', exclusion_quote=quote)
+    assert run_once(store, {api(1): {'content': POSTING}}, reply)['removed'] == 0
+    with store.connect(True) as c:
+        c.execute("UPDATE board_jobs SET payload=json_set(payload,'$.apply_url',?)", (GH + '2',))
+    calls = []
+    with client_for({api(2): {'content': POSTING + quote}}) as web, model_for(reply, calls=calls) as ai:
+        assert run(store, client=web, model_client=ai)['removed'] == 1
+    assert len(calls) == 1
+    review = next(iter(reviews(store).values()))
+    assert review['reason'] == 'phd' and json.loads(review['evidence'])[0]['url'] == GH + '2'
+
+
+def test_screen_work_only_when_supported_and_unprotected(tmp_path):
+    store = seed(tmp_path, [GH + '1', GH + '2'])
+    with store.connect(True) as c:
+        c.execute("UPDATE applications SET version=1 WHERE job_id=(SELECT job_id FROM board_jobs LIMIT 1)")
+    quote = 'Provide technical support and resolve help desk tickets'
+    reply = item(exclusion='off_target_role', exclusion_quote=quote, primary_work='qa_ops_support', primary_work_quote=quote)
+    assert run_once(store, {api(i): {'content': POSTING + quote} for i in [1,2]}, reply)['removed'] == 1
+    assert next(iter(reviews(store).values()))['reason'] == 'off_target_role'
