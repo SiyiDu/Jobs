@@ -17,7 +17,7 @@ from web_release import web_contract
 
 
 # Shared startup, storage, migration and materialized-index inputs use full release.
-FULL = set('''database store application_storage application_schema application_kind
+FULL = set('''database migrations store application_storage application_schema application_kind
 posting_migrations release_compatibility board_index posting_fields geography
 intern_companies scope cli web_bundles maintenance'''.split())
 

@@ -1,11 +1,8 @@
 #!/bin/bash
 # Server-side transaction. Called only by release.sh with committed source.
 #
-# The website keeps running while the release snapshots the database and starts
-# the new version on a copy of it. When that trial leaves the copy byte-for-byte
-# unchanged, only the running version is replaced. When the new version changes
-# stored data, background writers are paused and a fresh snapshot is taken with
-# the website stopped, right before the change reaches live data.
+# Inspect storage versions before switching. Only incompatible releases
+# rehearse historical migrations. A board rebuild runs while the old UI serves.
 set -Eeuo pipefail
 umask 077
 step_time() { echo "Release $1 ${SECONDS}s" >&2; SECONDS=0; }
@@ -188,6 +185,9 @@ BACKUP_TIMER=inactive
 TIMERS_PAUSED=0
 WRITERS_UNCERTAIN=0
 TRIAL_OPEN=0
+PLAN=legacy
+BOARD_OPEN=0
+board_task() { helper /app/deploy/board_release.py "$1" /data/jobs.sqlite "$TRIAL"; }
 resume_timers() {
   [ "$MANAGE_TIMERS" = 1 ] || return 0
   # The host cannot traverse data owned by the container user. Only a successful
@@ -206,6 +206,9 @@ else: raise SystemExit("Maintenance remains active")'; then
 }
 release_exit() {
   helper_cli cleanup || { echo 'Auxiliary container cleanup failed; writers stay paused.' >&2; return 1; }
+  if [ "$BOARD_OPEN" = 1 ]; then
+    board_task cleanup || { echo 'Check board rebuild tracking before retrying.' >&2; return 1; }
+  fi
   # The trial copy is scratch; the release snapshot itself stays for recovery.
   if [ "$TRIAL_OPEN" = 1 ]; then
     snapshot_tool remove "$TRIAL" >/dev/null || echo 'The trial copy remains; release.sh --prune removes it.' >&2
@@ -339,8 +342,7 @@ verify() {
   public_checks /healthz / /assets/board.js /assets/board.css /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource/mcp
 }
 
-# 1. While the website keeps running: snapshot, format check, and a trial start
-#    of the new version on a copy of the snapshot. A failure here changes nothing.
+# 1. Check the candidate while the website keeps serving.
 helper -c 'from pathlib import Path
 if Path("/data/.release-maintenance").exists(): raise SystemExit("An interrupted release needs review")'
 if [ "$MODE" = release ] && [ -z "$REHEARSAL_ROOT" ] && { [ -f .web/state.json ] || [ -n "$REPLACE_WEB" ]; }; then
@@ -351,6 +353,27 @@ fi
 step_time preflight
 mkdir -p "$ARCHIVE"
 tar czf "$CODE_BACKUP" --exclude=./data --exclude='./.*' .
+if [ "$MODE" = release ] && [ "$FAST" = 0 ] && [ -f "$STAGE/deploy/storage_plan.py" ] &&
+    grep -q 'JOBS_DATABASE_MODE: ready' "$STAGE/compose.yaml"; then
+  PLAN=guarded
+  if [ -z "$FORCE_PAUSE" ]; then
+    PLAN=$(helper /app/deploy/storage_plan.py plan /data/jobs.sqlite)
+  fi
+  echo "Storage plan: $PLAN" >&2
+  case "$PLAN" in
+    current|additive|board)
+      if [ "$PLAN" != current ]; then helper /app/deploy/storage_plan.py add /data/jobs.sqlite; fi
+      if [ "$PLAN" = board ]; then
+        BOARD_OPEN=1
+        TRIAL_OPEN=1
+        board_task prepare
+      else
+        FAST=1
+      fi ;;
+    guarded) FORCE_PAUSE=careful ;;
+    *) echo 'Invalid storage plan' >&2; exit 1 ;;
+  esac
+fi
 if [ "$FAST" = 1 ]; then
   # Use the candidate interpreter and code. SQLite opens in mode=ro, including
   # when the WAL requires writable shared memory. No trial DB or migration.
@@ -364,7 +387,10 @@ from jobs_radar.database import require_current
 require_current(Path("/data/jobs.sqlite"))'
   BEFORE=compatible
   AFTER=compatible
-  echo "Code preflight ${SECONDS}s, reusing runtime $TARGET_RUNTIME"
+  echo "Compatible storage, runtime $TARGET_RUNTIME"
+elif [ "$PLAN" = board ]; then
+  BEFORE=old
+  AFTER=rebuilt
 else
   echo "Checking $TARGET on a snapshot while the website stays up"
   snapshot_tool copy /data/jobs.sqlite "$SNAPSHOT" --check >/dev/null
@@ -428,6 +454,9 @@ if [ "$PAUSE" = 1 ]; then
   # The new version changes the data in a container without ports, before any
   # request can reach it.
   DATA_CHANGED=1
+  if [ "$PLAN" = board ]; then
+    board_task publish
+  fi
   private_probe "$TARGET" "$EXPECTED_IMAGE_ID"
 fi
 docker tag "$EXPECTED_IMAGE_ID" "$IMAGE_PREFIX:0.1.0"

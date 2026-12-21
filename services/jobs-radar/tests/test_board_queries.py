@@ -272,6 +272,44 @@ def test_count_route_uses_normal_access_and_filters_without_ranking(tmp_path, mo
             'total': page['total'], 'application_counts': page['application_counts']}
 
 
+def index_version(directory):
+    """Only derivation, schema and trigger changes invalidate materialized fields."""
+    import ast
+    import hashlib
+    from jobs_radar.scope import STREAM_IDS
+    digest = hashlib.sha256()
+    # Include helpers reachable from the schema or materializer. A presentation
+    # helper in the same file should never invalidate every stored row.
+    for name, roots in (
+        ('board_index', {'initialize', 'refresh'}),
+        ('posting_fields', {'fingerprint', 'safe_url'}),
+        ('geography', {'non_us_only', 'screening_locations'}),
+        ('intern_companies', {'normalize_company'}),
+    ):
+        module = ast.parse((directory / (name + '.py')).read_bytes())
+        module.body = [node for node in module.body if not (
+            isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'VERSION' for t in node.targets))]
+        functions = {node.name: node for node in module.body if isinstance(node, ast.FunctionDef)}
+        needed = roots.copy()
+        # Keep imports, constants and any module-level effects conservatively.
+        pending = [node for node in module.body if not isinstance(node, ast.FunctionDef)]
+        pending.extend(functions[key] for key in roots)
+        while pending:
+            for ref in ast.walk(pending.pop()):
+                if isinstance(ref, ast.Name) and ref.id in functions and ref.id not in needed:
+                    pending.append(functions[ref.id])
+                    needed.add(ref.id)
+        for node in module.body:
+            if isinstance(node, ast.FunctionDef) and node.name not in needed and not node.decorator_list:
+                continue
+            if isinstance(node, ast.FunctionDef) and ast.get_docstring(node):
+                node.body = node.body[1:]
+            digest.update(ast.dump(node, include_attributes=False).encode())
+    countries = json.loads((directory / 'profile.schema.json').read_bytes())['x-uiOptions']['countries']
+    digest.update(json.dumps([STREAM_IDS, countries], ensure_ascii=False).encode())
+    return 'board-index-v2:' + digest.hexdigest()
+
+
 def test_index_version_tracks_derivation_not_presentation(tmp_path):
     from jobs_radar import board_index
     from pathlib import Path
@@ -279,27 +317,29 @@ def test_index_version_tracks_derivation_not_presentation(tmp_path):
     for file in ('board_index.py', 'posting_fields.py', 'geography.py', 'intern_companies.py',
                  'profile.schema.json'):
         shutil.copy(Path(board_index.__file__).with_name(file), tmp_path)
-    version = board_index.index_version(tmp_path)
-    assert version == board_index.VERSION
+    version = index_version(tmp_path)
+    # Review the projection version when derivation changes. This fingerprint
+    # is a test fixture only and must never cause a production rebuild.
+    assert version == 'board-index-v2:20f34f1f0a4928a9e25f573c67b8a821053aa3c6d2304137218c81a5d8388fa6'
     (tmp_path / 'board.py').write_text('presentation = 2')
     index = tmp_path / 'board_index.py'
     index.write_text(index.read_text() + '\ndef unused_display(): return None\n')
-    assert board_index.index_version(tmp_path) == version
+    assert index_version(tmp_path) == version
     rules = tmp_path / 'posting_fields.py'
     rules.write_text(rules.read_text() + '\n# Documentation update\n')
     schema = tmp_path / 'profile.schema.json'
     profile = json.loads(schema.read_text())
     profile['title'] = 'New title'
     schema.write_text(json.dumps(profile))
-    assert board_index.index_version(tmp_path) == version
+    assert index_version(tmp_path) == version
     profile['x-uiOptions']['countries'].append('Example')
     schema.write_text(json.dumps(profile))
-    assert board_index.index_version(tmp_path) != version
+    assert index_version(tmp_path) != version
     profile['x-uiOptions']['countries'].pop()
     schema.write_text(json.dumps(profile))
-    assert board_index.index_version(tmp_path) == version
+    assert index_version(tmp_path) == version
     rules.write_text(rules.read_text().replace('sponsorship', 'eligibility'))
-    assert board_index.index_version(tmp_path) != board_index.VERSION
+    assert index_version(tmp_path) != version
 
 
 def test_batch_reingest_preserves_duplicate_order_and_reappearance(tmp_path):

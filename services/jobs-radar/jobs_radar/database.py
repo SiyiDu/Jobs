@@ -33,7 +33,6 @@ def initialize(store):
         CREATE INDEX IF NOT EXISTS search_active_jobs ON search_index(active,visible,job_id);
         CREATE TABLE IF NOT EXISTS snapshots(stream TEXT,source_id TEXT,hash TEXT,observed_at REAL,payload TEXT,
             PRIMARY KEY(stream,source_id,hash));
-        CREATE TABLE IF NOT EXISTS source_screening(stream TEXT PRIMARY KEY,policy TEXT,completed REAL);
         CREATE TABLE IF NOT EXISTS source_health(stream TEXT PRIMARY KEY,last_attempt REAL,last_success REAL,
             count INTEGER,error TEXT,run_id TEXT);
         CREATE TABLE IF NOT EXISTS applications(job_id TEXT PRIMARY KEY,status TEXT,version INTEGER DEFAULT 0,
@@ -73,6 +72,8 @@ def initialize(store):
             named TEXT NOT NULL,years TEXT NOT NULL,policy TEXT NOT NULL,decided_at REAL NOT NULL);
         """)
         c.execute('CREATE TABLE IF NOT EXISTS schema_migrations(name TEXT PRIMARY KEY,created REAL,report TEXT NOT NULL)')
+        from .migrations import apply_additions
+        apply_additions(c)
         # The posting reader and its version that last read a posting.
         if 'reader' not in {r[1] for r in c.execute('PRAGMA table_info(job_details)')}:
             c.execute('ALTER TABLE job_details ADD COLUMN reader TEXT')
@@ -136,7 +137,7 @@ def fill_search_index(c):
             WHERE present=1 OR stream NOT IN ('simplify:newgrad','simplify:internship')""")
 
 
-def require_current(path):
+def require_current(path, *, planning=False):
     """A normal deployment only reads schema metadata. Never create a missing DB."""
     import sqlite3
     from contextlib import closing
@@ -144,12 +145,19 @@ def require_current(path):
     from .board_index import VERSION as board
     from .release_compatibility import APPLICATIONS, SUBMISSIONS, DIAGNOSTICS
 
+    from .migrations import pending
     with closing(sqlite3.connect(path.resolve(strict=True).as_uri() + '?mode=ro', uri=True)) as c:
         for table, column, versions in (
             ('schema_migrations', 'name', (APPLICATIONS, SUBMISSIONS, ledger, 'profile-tags-v1')),
             ('diagnostic_migrations', 'name', (DIAGNOSTICS,)),
-            ('board_index_version', 'version', (board,)),
         ):
             for version in versions:
                 if not c.execute(f'SELECT 1 FROM {table} WHERE {column}=?', (version,)).fetchone():
                     raise ValueError(f'Full migration required for {version}')
+
+        additions = pending(c)
+        rebuild = c.execute('SELECT version FROM board_index_version').fetchall() != [(board,)]
+        if planning:
+            return 'board' if rebuild else 'additive' if additions else 'current'
+        if additions or rebuild:
+            raise ValueError('Full migration required for screening or board')

@@ -1,3 +1,4 @@
+ARG WEBSITE_STAGE=website
 FROM node:22-bookworm-slim AS website
 WORKDIR /build/web
 COPY web/package.json web/package-lock.json ./
@@ -14,6 +15,10 @@ COPY jobs_radar/application-stages.json /build/jobs_radar/application-stages.jso
 COPY web ./
 RUN npm run build
 
+FROM scratch AS checked
+COPY checked-static /build/jobs_radar/static
+FROM ${WEBSITE_STAGE} AS assets
+
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
@@ -24,7 +29,7 @@ COPY jobs_radar ./jobs_radar
 COPY config ./config
 COPY contracts ./contracts
 COPY deploy ./deploy
-COPY --from=website /build/jobs_radar/static ./jobs_radar/static
+COPY --from=assets /build/jobs_radar/static ./jobs_radar/static
 RUN pip install --no-deps . && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin radar
 USER 10001:10001
 ENTRYPOINT ["python", "-m", "jobs_radar.cli"]

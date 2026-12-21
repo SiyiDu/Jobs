@@ -519,3 +519,29 @@ def test_code_switch_never_copies_or_restores_the_database(tmp_path, failure):
     assert result.returncode == 0, result.stdout + result.stderr
     assert state['active'] == 'aaaaaaaaaaaa' and not state.get('snapshots')
     assert (live / 'data/jobs.sqlite').read_text() == 'post-deploy applications'
+
+
+@pytest.mark.parametrize('plan', ['current', 'additive', 'board', 'guarded', 'invalid'])
+def test_full_image_uses_declared_storage_plan(tmp_path, plan):
+    live, stage, _ = setup(tmp_path)
+    (stage / 'deploy').mkdir()
+    (stage / 'deploy/storage_plan.py').touch()
+    (stage / 'compose.yaml').write_text('JOBS_DATABASE_MODE: ready')
+    state = tmp_path / 'state.json'
+    state.write_text(json.dumps({**json.loads(state.read_text()), 'plan': plan}))
+    result, state = run(tmp_path)
+    if plan == 'invalid':
+        assert result.returncode and state['active'] == 'aaaaaaaaaaaa'
+        assert not any(call[:3] == ['docker', 'compose', 'stop'] for call in state['calls'])
+        return
+    assert result.returncode == 0, result.stderr
+    assert state['active'] == 'bbbbbbbbbbbb' and state['running']
+    assert (live / 'data/jobs.sqlite').read_text() == 'old schema with data'
+    if plan in ('current', 'additive'):
+        assert bool(state.get('added')) == (plan == 'additive')
+        assert not state.get('snapshots') and not timer_calls(state, 'stop')
+    elif plan == 'board':
+        assert state['board_tasks'][:2] == [['prepare', True], ['publish', False]]
+        assert state['snapshots'] == [{'running': False, 'replace': True}]
+    else:
+        assert [copy['running'] for copy in state['snapshots']] == [True, False]

@@ -245,6 +245,13 @@ def execute():
                     raise ValueError('An interrupted release needs review')
             else:
                 raise ValueError(script)
+        elif payload[0].endswith('storage_plan.py'):
+            if payload[1] == 'plan':
+                print(state['plan'])
+            else:
+                state['added'] = True
+        elif payload[0].endswith('board_release.py'):
+            state.setdefault('board_tasks', []).append([payload[1], state['running']])
         elif payload[0].endswith('migrate_release.py'):
             if '--apply' in payload or payload[1] == '/data/jobs.sqlite':
                 raise ValueError('Format checks read the snapshot only')

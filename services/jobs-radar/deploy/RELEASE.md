@@ -30,7 +30,7 @@ Ordinary switches and same-runtime rollbacks never restore data. A failed
 compatible switch restores the previous code under maintenance. Check health,
 website selection, code identity and relevant real behavior after deployment.
 Use the existing --rollback entrypoint. Full builds retain complete regression
-checks and the snapshot and migration rehearsal described below.
+checks. The storage plan determines whether a migration rehearsal is needed.
 
 ## Independent website releases
 
@@ -187,13 +187,11 @@ archive SHA-256. The image also carries full commit and source archive hash labe
 `--build` creates an artifact; it does not certify a real website flow or deploy it.
 
 The one-time migration/recovery runners have been retired. The format check
-(`migrate_release.py`, run by the candidate image on the release snapshot)
+(`migrate_release.py`, run read-only by the candidate image)
 requires applications-v2, native-extension-submission-reporting-v1 and
 diagnostics-v2-2026-09-26 completion markers and checks active Profiles. It only
 reads. A populated legacy database must first pass the archived migration
-release; this release does not rerun old repairs. Schema changes happen when the
-new version starts. Backup and compatible rollback remain part of the ordinary
-release transaction.
+release. Legacy repairs stay out of normal startup.
 
 ## Import and release
 
@@ -203,30 +201,31 @@ bash services/jobs-radar/deploy/release.sh release --artifact <local-artifact-di
 
 ### What the website sees
 
-The switch driver does its checks while the website keeps running:
+Full builds use the candidate image to check active Profiles, compare a fresh
+schema with the live metadata and inspect migration receipts before downtime.
 
-1. It snapshots the database with SQLite's online backup and checks the
-   snapshot's integrity (`release_snapshot.py`, run from the driver's own text).
-2. The candidate image checks the snapshot's format (above).
-3. It starts the candidate on a copy of the snapshot in a container without
-   ports, checks the website routes, and compares the copy's digest before and
-   after. The copy is then deleted.
+- `current` switches images without copying the database. A new image alone
+  does not imply a data migration.
+- `additive` runs the append-only registry in `jobs_radar/migrations.py` under
+  one write transaction. Only independent empty tables compatible with the
+  running and previous versions belong here. A matching pre-existing table
+  gets a receipt without losing any rows. Additions survive code rollback.
+- `board` prepares the new projection while the old site serves. The current
+  queue records invalidations in a separate delta table. With writers paused,
+  the release takes a recovery snapshot, replaces the derived rows and replays
+  the delta in one transaction. Bump `board_index.VERSION` for changed
+  derivations. The test fingerprint only prompts review. Structural changes to
+  the projection or its triggers must use `--careful`.
+- `guarded` rehearses the candidate on a checked SQLite backup before pausing
+  writers, taking a fresh stopped snapshot and running the migration privately.
+  Missing unregistered tables, columns, indexes or migration markers take this
+  route. Use `--careful` for destructive changes, historical data rewrites or
+  changed semantics that metadata cannot detect. Keep versioned migration
+  receipts for data repairs. Legacy releases and rollbacks retain the trial
+  comparison when the storage planner is unavailable.
 
-A failure in these steps stops nothing and changes nothing.
-
-When the trial leaves the copy byte-for-byte unchanged, the release only swaps
-the running version: the maintenance marker blocks writes, the old container
-stops, the new code and image are installed and started, and the routes are
-polled until they answer. The website is unavailable only for this swap.
-Collection timers keep running; a collector that starts during the swap sees the
-marker and stops at once.
-
-When the trial changes the copy (a new table, column or data repair), the
-release first pauses the collection and backup timers and waits for running
-writers, as before. After the old container stops it replaces the snapshot with a
-fresh copy of the stopped database. The candidate then starts in a container
-without ports against the live database, so the change happens before any request
-can reach it. `--careful` takes this path for any release.
+All switches use the maintenance marker and verify the public routes. A failed
+compatible activation restores the previous code without restoring the database.
 
 The last output line names the path (`writers: kept` or `writers: paused`) and
 how many seconds the website was paused.
@@ -285,7 +284,7 @@ record lacks the recorded identity proof and needs separate review; it is never
 silently upgraded or accepted as a verified pair.
 
 The public startup command is the boundary after which new writes may exist,
-even when Compose returns an error or times out. Any subsequent failure stops
+even when Compose returns an error or times out. After a data migration, a failure stops
 the service and keeps the database and maintenance marker for review; it never
 restores the pre-release snapshot. Before that boundary, failure can restore the
 verified matching code and database. A different image for the currently active
@@ -329,7 +328,7 @@ the older 投递资料对应 card wrote become the tags' defaults at the next st
 
 ## Release retention
 
-Full releases create database snapshots. Routine code releases create only
+Guarded and board releases create database snapshots. Routine code releases create only
 a code archive and versioned code directory. The daily backup job keeps three
 scheduled backups and runs release retention under both locks. It checks
 retained databases before retiring an older database. Activation never waits
@@ -369,7 +368,10 @@ extension and repository-script fixtures consumed by the service tests. The
 check stage installs locked Node dependencies only in that disposable directory,
 runs website tests/build/artifact validation, `python -m ruff check .` for the
 service's configured F401/F841 checks, and the full service pytest suite,
-and refuses source changes during validation. Python uses `JOBS_BUILD_PYTHON`,
+and refuses source changes during validation. Website checks and service tests
+run concurrently after lint. Docker packages the checked website directly.
+Repeating a build on the same commit revalidates the exact artifact and test
+inputs before reuse. A new commit still gets complete release checks. Python uses `JOBS_BUILD_PYTHON`,
 the existing service `.venv`, or the invoking Python in that order. From the
 service directory, install `python -m pip install -r requirements-lock.txt -e '.[dev]'`
 into that environment first; pytest and the pinned Ruff must already be available.

@@ -382,7 +382,7 @@ class DesktopBuild:
                 raise ValueError('BuildKit resource limits were not applied')
             image_file = self.folder / 'image.id'
             self.call(['buildx', 'build', '--builder', self.builder, '--platform', 'linux/amd64', '--load',
-                '--iidfile', str(image_file), '--label', 'release=' + short,
+                '--build-arg', 'WEBSITE_STAGE=checked', '--iidfile', str(image_file), '--label', 'release=' + short,
                 '--label', 'org.opencontainers.image.revision=' + commit,
                 '--label', 'jobs.source.sha256=' + source_hash,
                 '--label', 'jobs.tests.sha256=' + tests_hash, str(source)], timeout=1800)
@@ -436,6 +436,13 @@ def build():
             previous = json.loads(receipt.read_text())
             if previous.get('creation') != 'not-issued' and not previous.get('removed'):
                 raise RuntimeError('A previous local builder remains unresolved: ' + str(receipt))
+        # Only finished artifacts for the exact commit are reusable. Recheck
+        # archive contents, test fixtures, receipt, image labels and hashes.
+        for previous in base.glob(commit + '-*/manifest.json'):
+            if json.loads(previous.read_text()).get('builder') == ('github-hosted' if hosted_build() else 'local-docker-desktop'):
+                verify_artifact(previous.parent, root, commit, short)
+                print('Reusing verified full build for ' + short, file=sys.stderr)
+                return previous.parent
         folder = base / (commit + '-' + uuid.uuid4().hex[:12])
         folder.mkdir(mode=0o700)
         source_archive = folder / 'source.tar'
@@ -449,6 +456,8 @@ def build():
             with tarfile.open(source_archive) as archive:
                 archive.extractall(source, filter='data')
             local_dependencies = stage_locked_vendor(root, source)
+            if (folder / 'checked-static').is_dir():
+                (folder / 'checked-static').rename(source / 'checked-static')
             image_id = desktop.build(source, commit, short, source_hash, tests)
         write_json(folder / 'manifest.json', dict(version=1, commit=commit, release=short,
             imageId=image_id, sourceSha256=source_hash, imageSha256=digest(folder / 'image.tar'),
