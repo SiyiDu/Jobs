@@ -132,6 +132,8 @@ def reopen_automatic_reviews(connection):
 def replay_unread(connection, facts_policy):
     """One fallback pass per policy on waiting roles without a current JD verdict."""
     from .screening_policy import POLICY
+    from .job_details import register_posting_match
+    register_posting_match(connection)
     key = POLICY + ':' + facts_policy
     event = 'screening_unread_replay'
     if connection.execute('SELECT 1 FROM audit WHERE event=? AND payload=?', (event, key)).fetchone():
@@ -142,7 +144,7 @@ def replay_unread(connection, facts_policy):
         WHERE b.active=1 AND b.foreign_only=0 AND a.status='not_started' AND a.version=0
           AND q.state IN ('keep','review') AND q.manual_keep=0
           AND NOT EXISTS (SELECT 1 FROM job_details d WHERE d.job_id=b.job_id AND d.status='ok'
-              AND d.url=json_extract(b.payload,'$.apply_url') AND d.facts_policy=?
+              AND same_posting(d.url,json_extract(b.payload,'$.apply_url')) AND d.facts_policy=?
               AND json_extract(d.facts,'$.exclusion') IS NOT NULL)""", (facts_policy,)).fetchall()
     now = time.time()
     for job_id, kind, version in rows:

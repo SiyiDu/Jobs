@@ -20,6 +20,7 @@ read-only what removal would do. Quotes are still confirmed either way.
 import hashlib
 import json
 import os
+import re
 import time
 
 from . import decisions
@@ -74,14 +75,14 @@ _CANDIDATES = f'''SELECT b.job_id,b.kind,b.title,json_extract(b.payload,'$.compa
     LEFT JOIN job_screening q ON q.job_id=b.job_id AND q.kind=b.kind
     WHERE b.active=1 AND b.foreign_only=0 AND {_UNTOUCHED}
       AND coalesce(q.state,'')!='trash' AND coalesce(q.manual_keep,0)=0
-      AND d.facts_policy=? AND {_STATED} AND json_extract(b.payload,'$.apply_url')=d.url'''
+      AND d.facts_policy=? AND {_STATED} AND same_posting(d.url,json_extract(b.payload,'$.apply_url'))'''
 # This rule's removals that are still in force.
 _REMOVED = f'''SELECT q.job_id,q.kind,q.version,d.url,
     CASE WHEN {_STATED} THEN json_extract(d.facts,'$.sponsorship') END AS sponsorship,
     json_extract(d.facts,'$.sponsorship_quote') AS quote,
     EXISTS(SELECT 1 FROM board_jobs b WHERE b.job_id=q.job_id AND b.kind=q.kind AND b.active=1) AS listed,
     EXISTS(SELECT 1 FROM board_jobs b WHERE b.job_id=q.job_id AND b.kind=q.kind AND b.active=1
-           AND json_extract(b.payload,'$.apply_url')=d.url) AS current_source
+           AND same_posting(d.url,json_extract(b.payload,'$.apply_url'))) AS current_source
     FROM job_screening q JOIN applications a ON a.job_id=q.job_id LEFT JOIN job_details d ON d.job_id=q.job_id
     WHERE q.state='trash' AND q.manual_keep=0 AND {_UNTOUCHED}
       AND (SELECT actor FROM audit WHERE job_id=q.job_id AND event='screening'
@@ -101,6 +102,8 @@ def undecided(store, facts_policy, limit):
     """Stated quotes of waiting roles and of this rule's removals not yet
     confirmed under the current judgment."""
     with store.connect() as c:
+        from .job_details import register_posting_match
+        register_posting_match(c)
         quotes = {row['quote'] for row in c.execute(_CANDIDATES, (facts_policy,))}
         quotes |= {row['quote'] for row in c.execute(_REMOVED, (ACTOR,)) if row['sponsorship']}
         known = {row[0] for row in c.execute('SELECT input FROM decisions WHERE judgment=? AND policy=?', (JUDGMENT, POLICY))}
@@ -145,6 +148,20 @@ EXCLUSIONS = {'phd': ('phd', '要求博士学历或在读'), 'postdoc': ('phd', 
               'off_target_role': ('off_target_role', '主要职责不符')}
 
 
+def required_doctorate(text):
+    """A mandatory section explicitly naming doctoral enrollment, never a title."""
+    match = re.search(
+        r'\b(?:required|minimum|basic) qualifications?\s*:?\s*(?:[-•*]\s*)?'
+        r'(?:must be |currently )?enrolled in (?:a )?(?:doctorate|doctoral|ph\.?d\.?) (?:degree )?program\b',
+        text, re.I)
+    if not match: return None
+    if re.search(r'\b(?:or(?! (?:a )?related (?:technical )?(?:field|discipline))|preferred|optional|ideally|preferably)\b', text[match.end():match.end()+220], re.I): return None
+    if re.search(r"\b(?:bachelor|master|undergrad|bs|ms|msc|equivalent|alternatively|preferred degree|or experience)\b|"
+                 r"\b(?:bachelors|masters|undergraduate)\b", text, re.I):
+        return None
+    return match.group()
+
+
 def screen_postings(c, facts_policy, now, on):
     """Use the same cited facts as ranking, with no additional model call."""
     reopened = removed = 0
@@ -154,25 +171,30 @@ def screen_postings(c, facts_policy, now, on):
             reopened += 1
     if not on:
         return removed, reopened
-    candidates = f"""SELECT b.job_id,b.kind,d.url,q.version,
+    candidates = f"""SELECT b.job_id,b.kind,d.url,q.version,q.state,d.text,
         json_extract(d.facts,'$.exclusion') AS exclusion,
         json_extract(d.facts,'$.exclusion_quote') AS quote
         FROM board_jobs b JOIN applications a ON a.job_id=b.job_id
-        JOIN job_details d ON d.job_id=b.job_id AND d.url=json_extract(b.payload,'$.apply_url')
+        JOIN job_details d ON d.job_id=b.job_id AND same_posting(d.url,json_extract(b.payload,'$.apply_url'))
         LEFT JOIN job_screening q ON q.job_id=b.job_id AND q.kind=b.kind
         WHERE b.active=1 AND b.foreign_only=0 AND {_UNTOUCHED}
           AND coalesce(q.state,'')!='trash' AND coalesce(q.manual_keep,0)=0
           AND d.status='ok' AND d.facts_policy=? AND d.text!=''
           AND (json_extract(d.facts,'$.exclusion') IN ('phd','postdoc','off_target_role')
-               OR (q.state='pending' AND json_extract(d.facts,'$.exclusion')='none'))"""
+               OR ((q.state='pending' OR instr(lower(d.text),'qualifications')>0) AND json_extract(d.facts,'$.exclusion')='none'))"""
     when = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))
     for row in c.execute(candidates, (facts_policy,)).fetchall():
-        if row['exclusion'] == 'none':
+        exclusion, quote = row['exclusion'], row['quote']
+        if exclusion == 'none':
+            quote = required_doctorate(' '.join(row['text'].split()))
+            if quote: exclusion = 'phd'
+            elif row['state'] != 'pending': continue
+        if exclusion == 'none':
             _write(c, row, 'keep', 'eligible', '已按当前 JD 复筛，未发现排除依据。', [], now, SCREEN_ACTOR)
             continue
-        if not row['quote']: continue
-        reason, label = EXCLUSIONS[row['exclusion']]
-        evidence = [{'url': row['url'], 'quote': row['quote'], 'observed_at': when}]
+        if not quote: continue
+        reason, label = EXCLUSIONS[exclusion]
+        evidence = [{'url': row['url'], 'quote': quote, 'observed_at': when}]
         _write(c, row, 'trash', reason, f"JD {label}，已按规则自动删除。", evidence, now, SCREEN_ACTOR)
         removed += 1
     return removed, reopened
@@ -184,6 +206,8 @@ def apply(c, facts_policy, now=None, on=None):
     caller's transaction."""
     now = time.time() if now is None else now
     on = enabled() if on is None else on
+    from .job_details import register_posting_match
+    register_posting_match(c)
     answers = {row['input']: (row['choice'], row['confidence']) for row in c.execute(
         'SELECT input,choice,confidence FROM decisions WHERE judgment=? AND policy=?', (JUDGMENT, POLICY))}
 
@@ -218,6 +242,8 @@ def preview(c, facts_policy):
     """What removal would do now, without writing: every waiting role whose
     posting states a requirement, with its confirmation. A role is listed as
     would_remove when its quote is confirmed with at least THRESHOLD."""
+    from .job_details import register_posting_match
+    register_posting_match(c)
     roles = []
     for row in c.execute(f'''SELECT r.*,j.choice,j.confidence FROM ({_CANDIDATES}) r
             LEFT JOIN decisions j ON j.judgment=? AND j.policy=? AND j.input=r.quote''',

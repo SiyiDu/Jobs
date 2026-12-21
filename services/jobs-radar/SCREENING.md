@@ -58,8 +58,11 @@ counts as a requirement. Mixed or preferred degrees remain eligible.
 The existing posting extraction also returns one cited exclusion for required
 doctorates, postdoctoral appointments or out-of-scope primary duties. With
 JOBS_POSTING_REMOVAL_ENABLED=1, the same waiting-role protections apply.
-A matching JD can finish a pending review. Changed application URLs need a
-fresh read even after a successful fetch. Never apply old URL evidence.
+A matching JD can finish a pending review. A different official posting request needs
+a fresh read even after a successful fetch. URL variants can share a JD only
+when reader, request URL and posting key match. An explicit mandatory doctoral
+enrollment requirement can also be recovered from a qualifications heading
+when extraction abstains. This fallback never examines job titles.
 For a policy replay run job-details to drain extraction first, then screen
 --replay-unread for the remaining waiting roles. This queues the fallback once
 per policy pair. Resume with screen. It does not reopen the trash.

@@ -221,3 +221,21 @@ def test_screen_work_only_when_supported_and_unprotected(tmp_path):
     reply = item(exclusion='off_target_role', exclusion_quote=quote, primary_work='qa_ops_support', primary_work_quote=quote)
     assert run_once(store, {api(i): {'content': POSTING + quote} for i in [1,2]}, reply)['removed'] == 1
     assert next(iter(reviews(store).values()))['reason'] == 'off_target_role'
+
+
+def test_ats_alias_requires_same_reader_and_posting_key():
+    from jobs_radar.job_details import same_posting
+    from test_job_details import ASHBY
+    assert same_posting(ASHBY, ASHBY + '/application')
+    assert not same_posting(ASHBY, ASHBY[:-1] + '2')
+    assert not same_posting('http://unknown/1', 'http://unknown/2')
+
+
+def test_required_doctoral_enrollment_when_extraction_missed_it(tmp_path):
+    heading = 'Required Qualifications Currently enrolled in a Doctorate Degree program'
+    store = seed(tmp_path, [GH + '1'])
+    assert run_once(store, {api(1): {'content': POSTING + heading}}, reply=item())['removed'] == 1
+    assert posting_requirements.required_doctorate(heading + ' in Computer Science or a related technical discipline')
+    assert not posting_requirements.required_doctorate(heading.replace('Required', 'Preferred'))
+    assert not posting_requirements.required_doctorate(heading + ' or equivalent work experience')
+    assert not posting_requirements.required_doctorate(heading + " or a Master's program")

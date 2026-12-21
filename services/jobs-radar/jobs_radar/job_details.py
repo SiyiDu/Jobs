@@ -506,17 +506,29 @@ _OPEN = '''JOIN applications a ON a.job_id=b.job_id
 BACKLOG_INTERVAL = 8
 
 
+def same_posting(left, right):
+    """Compare the complete reader request, including any per-job response key."""
+    if left == right: return True
+    request = posting_request(left)
+    return request is not None and request == posting_request(right)
+
+
+def register_posting_match(c):
+    c.create_function('same_posting', 2, same_posting, deterministic=True)
+
+
 def unread(store, limit):
     """Open postings never read, due for a retry, reopened after their text was
     released, now carrying a different apply URL, or unread
     by an earlier version of the reader their URL has now."""
     from collections import deque
     with store.connect() as c:
+        register_posting_match(c)
         rows = c.execute('''SELECT b.job_id,json_extract(b.payload,'$.apply_url') AS url,max(b.added_at) AS added,
                 d.status,coalesce(d.reader,'') AS reader,
                 d.job_id IS NULL OR (d.status='ok' AND d.text='')
                     OR (d.status='error' AND d.attempts<? AND d.fetched_at<?)
-                    OR sum(d.url=coalesce(json_extract(b.payload,'$.apply_url'),''))=0 AS due
+                    OR sum(same_posting(d.url,coalesce(json_extract(b.payload,'$.apply_url'),'')))=0 AS due
             FROM board_jobs b LEFT JOIN job_details d ON d.job_id=b.job_id ''' + _OPEN + '''
             GROUP BY b.job_id ORDER BY added DESC,b.job_id''',
             (MAX_ATTEMPTS, time.time() - RETRY_AFTER)).fetchall()
@@ -527,11 +539,12 @@ def unread(store, limit):
 def without_facts(store, limit):
     oldest = limit // BACKLOG_INTERVAL
     with store.connect() as c:
+        register_posting_match(c)
         return c.execute('''WITH pending AS (
             SELECT b.job_id,min(b.title) AS title,max(b.added_at) AS added
             FROM board_jobs b JOIN job_details d ON d.job_id=b.job_id ''' + _OPEN + '''
               AND d.status='ok' AND d.text!='' AND d.facts_policy IS NOT ?
-              AND d.url=coalesce(json_extract(b.payload,'$.apply_url'),'')
+              AND same_posting(d.url,coalesce(json_extract(b.payload,'$.apply_url'),''))
             GROUP BY b.job_id), chosen AS (
             SELECT * FROM (SELECT * FROM pending ORDER BY added DESC,job_id LIMIT ?)
             UNION SELECT * FROM (SELECT * FROM pending ORDER BY added,job_id DESC LIMIT ?))
