@@ -298,7 +298,7 @@ def asked_types(store):
 # field can be used by different Profiles, even with opposing declarations.
 _SCOPES = {
     'conflicts': 'Actual or potential conflicts of interest, personal or business ties, outside work, competing interests, or information creating bias or unfair advantage.',
-    'obligations': 'Past or present confidentiality or other restrictive agreements or obligations, including whether the applicant ever entered into one.',
+    'obligations': 'Past or present agreements or obligations that restrict employment, such as non-compete, non-solicitation or confidentiality.',
     'government': 'Government employment or a relationship with government officials.',
     'clearance': 'Holding or having held a security clearance.',
     'criminal': 'Criminal convictions, sanctions or debarment.',
@@ -327,8 +327,16 @@ def _fact_questions(field, kind):
     options = {str(i): f'The correct response under the stated assumption is “{label}”.' for i, label in enumerate(labels)}
     options['other'] = 'There is no single matching option, or this requires another independent fact.'
     if kind == 'special_disclosure':
-        # For a binary field the question's polarity is the entire option mapping.
         binary = len(labels) == 2 and {label.strip().casefold() for label in labels} == {'yes','no'}
+        scope = ask('Which subject does the question itself ask about? The section can have a broader title.', _SCOPES)
+        # A plain awareness question asks whether something is present. The
+        # scope judgment still has to cover the entire disclosure.
+        awareness = re.fullmatch(r'are you aware of any ([^?]+)\?[\s*✱]*', field['question'].strip(), re.I)
+        if (binary and awareness and not field.get('description', '').strip()
+                and not re.search(r'\b(?:no|not|never|none|without|absence|lack|free|exempt\w*)\b', awareness[1], re.I)):
+            negative = next(str(i) for i, label in enumerate(labels) if label.strip().casefold() == 'no')
+            return {'declaration': scope, 'option': ('', negative)}
+        # For other binary fields the question's polarity is judged independently.
         if binary:
             options = {str(i): ('The question asks about the PRESENCE of something (having it, doing it, being subject to it, or any possible risk).'
                                 if label.strip().casefold() == 'no' else
@@ -336,7 +344,7 @@ def _fact_questions(field, kind):
                        for i, label in enumerate(labels)}
             options['other'] = 'Neither direction or a mixture.'
         return {
-            'declaration': ask('Which single subject fully covers this disclosure?', _SCOPES),
+            'declaration': scope,
             'option': ask('Is the question asking about presence or explicitly asking about absence?' if binary else 'Assume it is a fact that the person has NEVER had ANY of the circumstances, relationships, interests or obligations asked about. Which response communicates this fact?', options)}
     # Identify a verbatim employer in the question without exposing any work history.
     words = field['question'].split()

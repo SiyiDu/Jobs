@@ -200,6 +200,18 @@ class SimpleAnswers:
                         answers[field['fieldId']] = (decision_answers.checked(rows.get(field['fieldId']),field,pid,version)
                                                      if rows is not None else unavailable(field,'ai_unavailable'))
                 await asyncio.gather(model(modeled), model(mapped, True), decide(questions, reading), decide(matches, {'today': today}))
+                # A tentative match may need to compare longer option wording.
+                # The second matcher receives only the fixed fact and options.
+                tentative = [f for f in matches if decision_answers.leaning(decision_rows.get(f['fieldId']), f)]
+                if tentative:
+                    previous = {f['fieldId']: answers[f['fieldId']] for f in tentative}
+                    if active: usage['modelCalls'] += 1
+                    await model(tentative, True)
+                    for fid, first in previous.items():
+                        if answers[fid]['kind'] == 'answer':
+                            decision_rows.pop(fid, None)
+                        else:
+                            answers[fid] = first
                 # A standing preference can settle an uncertain checkbox only when
                 # the shared classifier identifies what the statement actually covers.
                 uncertain = [f for f in decided if f['type'] in {'checkbox', 'custom-checkbox'}
