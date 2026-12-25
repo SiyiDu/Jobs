@@ -39,10 +39,10 @@ def test_disclosure_meanings_are_cached_by_field_and_option_order(tmp_path, two_
             if 'Judge: ' not in text:
                 if fid in 'bd': confidence = .63
                 choice = {'e': 'employer_history', 'g': 'other'}.get(fid, 'special_disclosure')
-            elif 'Judge: Which single' in text:
+            elif 'Judge: Which subject' in text:
                 choice = {'c':'obligations', 'f':'other', 'h':'obligations'}.get(fid, 'conflicts')
                 if fid == 'h':
-                    assert any(c['value'] == 'obligations' and 'Past or present confidentiality' in c['description']
+                    assert any(c['value'] == 'obligations' and 'non-compete' in c['description']
                                for c in q['choices'])
             elif fid == 'e':
                 choice = '5' if 'BEGINS' in text else '6' if 'ENDS' in text else '0'

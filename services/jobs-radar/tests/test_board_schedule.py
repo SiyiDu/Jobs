@@ -7,7 +7,6 @@ from jobs_radar.board import Board
 from jobs_radar.company_directions import set_direction
 from jobs_radar.server import create_server
 from jobs_radar.store import Store
-from jobs_radar.web import WebAccess
 from judged import judge_families
 from test_auth_mcp import ORIGIN, connect, rpc
 from test_store import observation
@@ -62,8 +61,7 @@ def test_native_board_matches_web_membership_tiers_and_order(tmp_path):
         tools = rpc(client, access, 'tools/list').json()['result']['tools']
         tool = next(row for row in tools if row['name'] == 'list_board_jobs')
         assert tool['annotations']['readOnlyHint'] is True
-        sid = client.get('/api/session').json()['request_id']
-        WebAccess(store, ORIGIN).approve(sid)
+        assert client.get('/api/session').json()['authenticated'] is True
         web = client.get('/api/jobs?kind=newgrad&status=unsubmitted').json()
 
         def call(**filters):
