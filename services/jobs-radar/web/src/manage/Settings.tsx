@@ -13,6 +13,19 @@ import {
 // The page is opened from the site menu, which also holds 退出登录.
 const groupOf = (route = "") => route.split("/")[2] || "";
 
+function accountStatus(connection: {connected: boolean; accountSync?: string} | null) {
+  if (!connection) return "正在检测";
+  if (!connection.connected) return "仅本机可用";
+  switch (connection.accountSync) {
+    case "ok": return "已同步";
+    case "syncing": return "正在同步…";
+    case "conflict": return "请在扩展里选择要保留的账号修改";
+    case "retry": return "同步失败，将自动重试";
+    case "disconnected": return "尚未授权，将自动重试。也可点「重新检测」。";
+    default: return "请更新并重新加载 Jobs 扩展";
+  }
+}
+
 export function Settings({ route }: { route?: string }) {
   const { docs } = useManagement();
   const settings = docs.settings?.value || {};
@@ -113,6 +126,8 @@ export function Settings({ route }: { route?: string }) {
                 <span className="text-muted">请确认已安装并启用。</span>
               )}
             </dd>
+            <dt>账号同步</dt>
+            <dd>{accountStatus(connection)}</dd>
             {connection?.queued > 0 && (
               <>
                 <dt>待同步投递</dt>
@@ -135,7 +150,7 @@ export function Settings({ route }: { route?: string }) {
               <Button variant="secondary" onPress={() => request("jobs:open-console")}>打开答题台</Button>
               {connection.connected ? (
                 <Button variant="tertiary" isDisabled={connection.queued > 0} onPress={() => {
-                  if (window.confirm("断开此浏览器的插件同步？重新连接前将停止同步资料和投递记录。"))
+                  if (window.confirm("断开此浏览器的插件同步？重新连接前将停止同步账号、资料和投递记录。"))
                     request("jobs:extension-disconnect");
                 }}>断开同步</Button>
               ) : (

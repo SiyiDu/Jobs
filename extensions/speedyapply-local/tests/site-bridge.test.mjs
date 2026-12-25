@@ -154,3 +154,91 @@ test("only a real batch click grants a single bounded request", async () => {
     w.close();
   }
 });
+
+test("reconnect renews the account grant, retries separately and waits for a real exchange", async () => {
+  const dom = new JSDOM("<body/>", { url: origin, runScripts: "outside-only" });
+  const w = dom.window,
+    posts = [],
+    requests = [];
+  let retry,
+    listener,
+    attempts = 0;
+  const status = {
+    connected: true,
+    profilesConnected: false,
+    accountsConnected: true,
+    accountSync: "ok",
+    deviceId: "fixture",
+    extensionId: "fixture",
+  };
+  const timer = w.setTimeout.bind(w);
+  w.setTimeout = (fn, delay) => {
+    if (delay === 60000) {
+      retry = fn;
+      return 12345;
+    }
+    return timer(fn, delay);
+  };
+  w.AbortSignal = AbortSignal;
+  w.postMessage = (m) => {
+    if (m.type === "jobs:extension-status") posts.push(m);
+  };
+  w.chrome = {
+    runtime: {
+      id: "fixture",
+      onMessage: {
+        addListener(fn) {
+          listener = fn;
+        },
+      },
+      sendMessage: async (msg) => {
+        if (msg.type === "jobs:sync-connect") {
+          Object.assign(status, {
+            profilesConnected: true,
+            accountsConnected: false,
+            accountSync: "disconnected",
+          });
+          return { ok: true };
+        }
+        if (msg.type === "jobs:sync-accounts") {
+          assert.equal(msg.token, "PRIVATE_GRANT");
+          Object.assign(status, {
+            accountsConnected: true,
+            accountSync: "syncing",
+          });
+          return { ok: true };
+        }
+        return { ...status };
+      },
+    },
+  };
+  w.fetch = async (url) => {
+    requests.push(url);
+    if (url.endsWith("/grant") && ++attempts === 1) return { ok: false };
+    return {
+      ok: true,
+      json: async () => ({
+        account_token: "PRIVATE_GRANT",
+        token: "PRIVATE_DEVICE",
+        profile_token: "PRIVATE_PROFILE",
+      }),
+    };
+  };
+  try {
+    install(dom);
+    await tick();
+    assert.equal(attempts, 1);
+    assert.equal(posts.at(-1).accountSync, "disconnected");
+    assert(posts.at(-1).connected);
+    retry();
+    await tick();
+    assert.equal(attempts, 2);
+    assert.equal(requests.filter((url) => url.endsWith("/connect")).length, 1);
+    assert.equal(posts.at(-1).accountSync, "syncing");
+    listener({ type: "jobs:sync-status", ...status, accountSync: "ok" });
+    assert.equal(posts.at(-1).accountSync, "ok");
+    assert(!JSON.stringify(posts).includes("PRIVATE_"));
+  } finally {
+    w.close();
+  }
+});

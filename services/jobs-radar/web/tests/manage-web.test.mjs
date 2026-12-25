@@ -519,12 +519,17 @@ test('settings issue deliberate bridge commands',async()=>{
  try {
    const messages=[];
    h.w.postMessage=(value,target)=>{assert.equal(target,h.w.location.origin);messages.push(value.type)};
-   const status=async(connected,queued=0)=>{
+   const status=async(connected,queued=0,accountSync)=>{
      h.w.dispatchEvent(new h.w.MessageEvent('message',{source:h.w,origin:h.w.location.origin,
-       data:{type:'jobs:extension-status',installed:true,connected,queued}}));
+       data:{type:'jobs:extension-status',installed:true,connected,queued,accountSync}}));
      await tick();
    };
    await status(true,2);
+   assert.match(h.w.document.body.textContent,/请更新并重新加载 Jobs 扩展/);
+   for(const [state,label] of [['disconnected','尚未授权'],['syncing','正在同步…'],['ok','已同步'],['retry','同步失败'],['conflict','选择要保留的账号修改']]){
+     await status(true,2,state);
+     assert(h.w.document.querySelector('.connection-list').textContent.includes(label));
+   }
    assert(findButton(h,'断开同步').disabled);
    await click(h,'打开答题台');
    await status(true);

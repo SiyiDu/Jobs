@@ -126,6 +126,7 @@ export async function exchange(storage, send) {
     .filter(([, row]) => row.pending)
     .slice(0, 100)
     .map(([key, row]) => ({ key, version: row.version, value: row.value }));
+  if (changes.length) await storage.set({ jobsAccountStatus: "syncing" });
   const reply = await send(state.accountToken, {
     since: snapshot.since,
     changes,
@@ -139,11 +140,19 @@ export async function exchange(storage, send) {
     if (!active(now) || now.accountToken !== state.accountToken) return;
     captureDefault(book, account);
     mergeExchange(book, snapshot, changes, reply);
+    const rows = Object.values(book.rows);
+    const pending = rows.some((row) => row.pending);
+    const conflict = rows.some((row) => row.alternative !== undefined);
     await storage.set({
       [bookKey]: book,
       ...mirrorAccount(book, account),
-      jobsAccountStatus: "ok",
+      jobsAccountStatus: pending ? "syncing" : conflict ? "conflict" : "ok",
     });
+    return (
+      pending &&
+      changes.length === 100 &&
+      changes.every(({ key }) => Object.hasOwn(reply.rows, key))
+    );
   });
 }
 export function initializeAccountSync(syncState) {
@@ -182,7 +191,7 @@ export function initializeAccountSync(syncState) {
     }
     running = true;
     try {
-      await exchange(storage, send);
+      if (await exchange(storage, send)) again = true;
     } catch {
       await storage.set({ jobsAccountStatus: "retry" });
     } finally {

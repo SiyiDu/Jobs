@@ -176,13 +176,18 @@ export function AccountSyncState() {
   return (
     <>
       <p className="popup-hint">
-        {!pair?.accountToken || pair.disabled
+        {!pair?.token ||
+        !pair.profileToken ||
+        !pair.accountToken ||
+        pair.disabled
           ? "仅本机可用。登录 Jobs 网站后可连接同步。"
           : status === "retry"
             ? "同步暂时失败，将自动重试。"
-            : pending
-              ? "正在同步账号…"
-              : "已连接账号同步"}
+            : conflict
+              ? "账号修改有冲突，请选择要保留的版本。"
+              : pending || status !== "ok"
+                ? "正在同步账号…"
+                : "账号已同步"}
       </p>
       {conflict && (
         <div>

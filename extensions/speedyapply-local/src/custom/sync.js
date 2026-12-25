@@ -58,24 +58,41 @@ export function initializeSync() {
     if (!key) throw Error("Job identity unavailable");
     return key;
   };
-  const publicStatus = (state) => ({
-    installed: true,
-    connected: !!state.token,
-    profilesConnected: !!state.profileToken,
-    disabled: !!state.disabled,
-    queued: state.outbox.length,
-    needsConfirmation: state.needsConfirmation || 0,
-    error: state.error || "",
-    lastSynced: state.lastSynced || null,
-  });
+  const publicStatus = async (state) => {
+    const accountsConnected = !!(
+      state.token &&
+      state.profileToken &&
+      state.accountToken &&
+      !state.disabled
+    );
+    const status = accountsConnected
+      ? (await chrome.storage.local.get("jobsAccountStatus")).jobsAccountStatus
+      : undefined;
+    return {
+      accountsConnected,
+      accountSync: !accountsConnected
+        ? "disconnected"
+        : status === "ok" || status === "retry" || status === "conflict"
+          ? status
+          : "syncing",
+      installed: true,
+      connected: !!state.token,
+      profilesConnected: !!state.profileToken,
+      disabled: !!state.disabled,
+      queued: state.outbox.length,
+      needsConfirmation: state.needsConfirmation || 0,
+      error: state.error || "",
+      lastSynced: state.lastSynced || null,
+    };
+  };
   async function announce() {
-    const state = await serial(read);
+    const status = await serial(async () => publicStatus(await read()));
     const tabs = await chrome.tabs.query({ url: ORIGIN + "/*" });
     await Promise.allSettled(
       tabs.map((tab) =>
         chrome.tabs.sendMessage(tab.id, {
           type: "jobs:sync-status",
-          ...publicStatus(state),
+          ...status,
         }),
       ),
     );
@@ -768,8 +785,7 @@ export function initializeSync() {
         return {
           deviceId: state.deviceId,
           extensionId: chrome.runtime.id,
-          accountsConnected: !!state.accountToken,
-          ...publicStatus(state),
+          ...(await publicStatus(state)),
         };
       });
     if (msg.type === "jobs:sync-accounts") {
@@ -784,6 +800,7 @@ export function initializeSync() {
           !/^[A-Za-z0-9_-]{64}$/.test(msg.token)
         )
           throw Error("Invalid account grant");
+        await chrome.storage.local.set({ jobsAccountStatus: "syncing" });
         state.accountToken = msg.token;
         await write(state);
         return { ok: true };

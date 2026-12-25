@@ -9,7 +9,8 @@ function installSiteBridge() {
   let connecting,
     disconnecting,
     stale = false,
-    linksTimer;
+    linksTimer,
+    accountRetry;
   const refreshMessage =
     "插件连接已断开，重新加载插件后将自动连接。岗位链接仍可直接打开。";
   const live = () => {
@@ -24,6 +25,7 @@ function installSiteBridge() {
     stale = true;
     observer.disconnect();
     clearTimeout(linksTimer);
+    clearTimeout(accountRetry);
     document.removeEventListener("click", clicked, true);
     document.removeEventListener("auxclick", clicked, true);
     // A new isolated world may already be connected. This retired one
@@ -105,12 +107,28 @@ function installSiteBridge() {
   };
   document.addEventListener("click", clicked, true);
   document.addEventListener("auxclick", clicked, true);
-  const publish = (status) =>
+  const publish = (status) => {
+    if (stale) return;
+    const needsGrant =
+      status.connected &&
+      !status.disabled &&
+      status.accountSync === "disconnected" &&
+      !["/login", "/consent"].includes(location.pathname);
+    if (needsGrant && !accountRetry) {
+      accountRetry = setTimeout(() => {
+        accountRetry = undefined;
+        if (live()) void connect();
+      }, 60000);
+    } else if (!needsGrant) {
+      clearTimeout(accountRetry);
+      accountRetry = undefined;
+    }
     window.postMessage(
       {
         type: "jobs:extension-status",
         installed: true,
         connected: !!status.connected,
+        accountSync: status.accountSync,
         disabled: !!status.disabled,
         queued: status.queued || 0,
         error: status.error || "",
@@ -118,6 +136,22 @@ function installSiteBridge() {
       },
       ORIGIN,
     );
+  };
+  chrome.storage?.onChanged?.addListener((changes, area) => {
+    const pair =
+      /** @type {{oldValue?:import("./sync-types").SyncState,newValue?:import("./sync-types").SyncState}} */ (
+        changes.jobsSyncV1
+      );
+    if (
+      area === "local" &&
+      (changes.jobsAccountStatus ||
+        pair?.oldValue?.accountToken !== pair?.newValue?.accountToken)
+    ) {
+      void send({ type: "jobs:sync-status" })
+        .then(publish)
+        .catch(() => {});
+    }
+  });
   // Publish job metadata BEFORE a click; the destination can select its
   // Profile independently of how the browser opened the ordinary link.
   let lastLinks = "";
@@ -159,7 +193,7 @@ function installSiteBridge() {
     if (["/login", "/consent"].includes(location.pathname)) return;
     if (disconnecting) return disconnecting;
     if (connecting) return connecting;
-    connecting = (async () => {
+    const pair = async () => {
       const info = await send({ type: "jobs:sync-pair-info" });
       if (info.error) throw Error(info.error);
       if (
@@ -188,6 +222,9 @@ function installSiteBridge() {
           profileToken: data.profile_token,
         });
         if (!result.ok) throw Error(result.error || "插件连接失败");
+        // Replacing the profile connection invalidates the previous account grant.
+        if (info.accountsConnected !== undefined)
+          info.accountsConnected = false;
       }
       if (info.accountsConnected === false && (!info.disabled || force)) {
         // An old server or a logged-out browser must not break Profile sync.
@@ -206,18 +243,25 @@ function installSiteBridge() {
             }),
             signal: AbortSignal.timeout(15000),
           });
-          if (grant.ok)
-            await send({
-              type: "jobs:sync-accounts",
-              deviceId: info.deviceId,
-              token: (await grant.json()).account_token,
-            });
+          if (!grant.ok) throw Error("Grant unavailable");
+          const saved = await send({
+            type: "jobs:sync-accounts",
+            deviceId: info.deviceId,
+            token: (await grant.json()).account_token,
+          });
+          if (!saved?.ok) throw Error("Grant rejected");
         } catch {
-          /* Retry on the next signed-in visit. */
+          // Keep Profile/receipt sync usable. The status below schedules a retry.
         }
       }
       publish(await send({ type: "jobs:sync-status" }));
-    })()
+    };
+    // Two signed-in tabs must not rotate each other's device grants.
+    connecting = (
+      navigator.locks
+        ? navigator.locks.request("jobs-extension-connect", pair)
+        : pair()
+    )
       .catch((error) => publish({ error: error.message }))
       .finally(() => {
         connecting = undefined;
