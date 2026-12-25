@@ -415,3 +415,14 @@ references have been written, rollback to an image that only understands plain
 JSON is incompatible and the normal contract comparison must refuse it; do not
 bypass that check. Retain the pre-upgrade backup for an explicitly planned
 restore if such a downgrade is ever required.
+
+## Owner login and MCP smoke check
+
+From `services/jobs-radar`, run `.venv/bin/python deploy/smoke.py --browser` on
+the computer with the signed-in Jobs browser. Open the printed loopback URL on
+that computer and confirm the matching callback port and `jobs:read` scope.
+The check uses the normal Google owner session and revokes the temporary
+grant before exit. It requires no access to the production database.
+Without `--browser` the command checks public health, Google login configuration,
+OAuth discovery and rejection of unauthenticated requests only. Use
+`--internal` on the server for those same checks over loopback.

@@ -1,5 +1,6 @@
 """Compare the registered contracts in two checkouts. Use only disposable stores."""
 import asyncio
+import hashlib
 import inspect
 import json
 import re
@@ -76,6 +77,43 @@ def review_company_lookup(old, now, mode):
         print("Merged", previous, "into", lookup)
 
 
+# Reviewed public-to-owner-login transition. Compare both complete tool definitions,
+# including their descriptions. Subsequent edits to the same tools still fail CI.
+MAIL_CHANGES = {
+    "list_application_states": (
+        "699e0897bf1657ff23d0b5c37463b4ff79937a2d5d727a5efa383174bc7663b7",
+        "3cf6c42a0d337587e39a6f4da781c55edb9e7a256b12600e4b8166f067041e07",
+    ),
+    "update_application_progress": (
+        "1f87fc4af0b0546322f0f2b117d943b44a5e83b1af7750ecc08eb0d6658b5186",
+        "08500c785b5b6b1e9cb474a6a98659befe1e46eb37308bdc05c975794ce18f26",
+    ),
+}
+
+
+def review_mail_retirement(old, now, mode):
+    prefix = mode + " "
+    removed = {prefix + suffix for suffix in (
+        "MCP finish_recruiting_sync", "MCP get_recruiting_sync_state",
+        "MCP record_unmatched_recruiting_email", "HTTP POST /api/manage/progress-review",
+        "request POST /api/manage/progress-review",
+    )}
+    if not removed <= old.keys() or removed & now.keys():
+        return
+    for name, expected in MAIL_CHANGES.items():
+        key = prefix + "MCP " + name
+        actual = tuple(hashlib.sha256(json.dumps(snapshot.get(key), sort_keys=True).encode()).hexdigest()
+                       for snapshot in (old, now))
+        if actual != expected:
+            return
+    for key in removed:
+        del old[key]
+    for name in MAIL_CHANGES:
+        key = prefix + "MCP " + name
+        old[key] = now[key]
+    print("Reviewed recruiting-mail retirement:", mode)
+
+
 def main():
     root = Path(__file__).resolve().parents[3]
     if len(sys.argv) == 3 and sys.argv[1] == "--snapshot":
@@ -106,6 +144,7 @@ def main():
         old = snapshot(temp)
     for mode in ("off", "observe", "full"):
         review_company_lookup(old, now, mode)
+        review_mail_retirement(old, now, mode)
     # Only removals reviewed against the previous release may cross this boundary.
     retired = {"extension receives jobs:responses-read", "extension receives jobs:responses-edit",
                # The old popup and its private build-ID listener retired together.
