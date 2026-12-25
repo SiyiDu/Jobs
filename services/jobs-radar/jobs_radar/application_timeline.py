@@ -12,10 +12,6 @@ RANK = {'applied': 0, 'assessment': 1, 'screen': 1, 'phone_screen': 2,
 STAGE_CONTRACT=json.loads(Path(__file__).with_name('application-stages.json').read_text(encoding='utf-8'))
 LABELS=STAGE_CONTRACT['statuses']
 
-def pending_reviews(c):
-    return [{**(value:=json.loads(r[0])), 'label':stage_label(value['stage'],assessment_type=value.get('assessment_type','unknown'))} for r in c.execute("SELECT payload FROM application_events WHERE kind='pending' ORDER BY event_key")]
-
-
 def public_state(value):
     result = {k: v for k, v in value.items() if k not in {'manual_updated_at', 'advancement_reset_at', 'advancement_reset_key'}}
     result['assessment_type'] = value.get('assessment_type', 'unknown')

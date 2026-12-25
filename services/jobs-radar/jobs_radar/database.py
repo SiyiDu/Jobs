@@ -40,7 +40,6 @@ def initialize(store):
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,job_id TEXT,event TEXT,actor TEXT,created REAL,payload TEXT);
         CREATE INDEX IF NOT EXISTS audit_screening_job ON audit(job_id,id DESC) WHERE event='screening';
         CREATE TABLE IF NOT EXISTS idempotency(key TEXT PRIMARY KEY,hash TEXT,result TEXT);
-        CREATE TABLE IF NOT EXISTS recruiting_sync(mailbox TEXT PRIMARY KEY,last_success REAL,summary TEXT);
         CREATE TABLE IF NOT EXISTS owner_submission_undo(job_id TEXT PRIMARY KEY,version INTEGER,expires REAL,application TEXT,reviews TEXT);
         CREATE TABLE IF NOT EXISTS locks(name TEXT PRIMARY KEY,owner TEXT,expires REAL);
         CREATE TABLE IF NOT EXISTS job_role_family(job_id TEXT,kind TEXT,family TEXT,fingerprint TEXT,

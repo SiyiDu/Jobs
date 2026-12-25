@@ -195,7 +195,7 @@ def test_mail_cannot_create_a_record_or_change_unrelated_record_version(model):
         jid=c.execute('SELECT job_id FROM observations WHERE source_id=?',('second',)).fetchone()[0]
     with pytest.raises(ValueError,match='Application not found'):
         ApplicationProgress(store).update(jid,'interview',0,'mail-for-unapplied-job','Synthetic email',
-            source='email',reference='aaaaaaaaaaaa0001',observed_at=datetime.now(timezone.utc).isoformat())
+            source='owner',reference='fixture',observed_at=datetime.now(timezone.utc).isoformat())
     with store.connect() as c:
         app=c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()
         assert app['record'] is None and app['attempted_at'] is None and app['confirmed_at'] is None

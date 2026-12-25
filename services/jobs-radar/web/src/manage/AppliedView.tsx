@@ -19,9 +19,7 @@ import {
   progressLabel,
   type AppRow,
   type Application,
-  type ProgressReview,
 } from "./model";
-import { ProgressReviews } from "./ProgressReviews";
 import { useAppliedPreferences } from "../view-preferences";
 const ApplicationFlow = lazy(() =>
   import("./ApplicationFlow").then((m) => ({ default: m.ApplicationFlow })),
@@ -67,7 +65,6 @@ function useAppliedRows(kind: AppliedProps["kind"], onTotal: AppliedProps["onTot
     [all],
   );
   const scoped = unclassified ? unknown : known;
-  const reviews: ProgressReview[] = docs.applicationProgressReview?.value || [];
   useEffect(() => {
     if (!applicationsLoading) onTotal?.(known.length);
   }, [applicationsLoading, known.length, onTotal]);
@@ -97,7 +94,7 @@ function useAppliedRows(kind: AppliedProps["kind"], onTotal: AppliedProps["onTot
     active = Math.min(page, pages);
   return {
     profiles, applicationsLoading, all, counts, failed, query, status, from, to,
-    unclassified, preferences, unknown, scoped, reviews, setPage, flow, setFlow,
+    unclassified, preferences, unknown, scoped, setPage, flow, setFlow,
     rows, visible, pages, active,
   };
 }
@@ -111,7 +108,7 @@ function AppliedRecords({
   const list = useAppliedRows(kind, onTotal);
   const {
     profiles, applicationsLoading, counts, failed, query, status, from, to,
-    unclassified, preferences, unknown, scoped, reviews, setPage, flow, setFlow,
+    unclassified, preferences, unknown, scoped, setPage, flow, setFlow,
     visible, pages, active,
   } = list;
   const [dialog, setDialog] = useState<AppliedDialog | null>(null);
@@ -168,15 +165,6 @@ function AppliedRecords({
                 {unclassified
                   ? "返回" + (kind === "newgrad" ? "全职" : "实习")
                   : `未分类 · ${unknown.length}`}
-              </Button>
-            )}
-            {reviews.length > 0 && (
-              <Button
-                size="sm"
-                variant="secondary"
-                onPress={() => setDialog({ type: "reviews" })}
-              >
-                待确认进展 · {reviews.length}
               </Button>
             )}
             <Dropdown>
@@ -333,7 +321,7 @@ function AppliedRecords({
 
 type AppliedDialog =
   | { type: "edit" | "delete" | "view"; row: AppRow }
-  | { type: "add" | "date" | "flow" | "reviews" };
+  | { type: "add" | "date" | "flow" };
 
 function RecordDialog({ dialog, close, kind, list }: {
   dialog: AppliedDialog;
@@ -341,7 +329,7 @@ function RecordDialog({ dialog, close, kind, list }: {
   kind: AppliedProps["kind"];
   list: ReturnType<typeof useAppliedRows>;
 }) {
-  const { profiles, all, from, to, preferences, reviews, setPage, setFlow, rows } = list;
+  const { profiles, from, to, preferences, setPage, setFlow, rows } = list;
   return (
     <>
       {dialog.type === "edit" && (
@@ -379,9 +367,6 @@ function RecordDialog({ dialog, close, kind, list }: {
             />
           </Suspense>
         </Dialog>
-      )}
-      {dialog.type === "reviews" && (
-        <ProgressReviews reviews={reviews} applications={all} onClose={close} />
       )}
       {dialog.type === "delete" && (
         <Dialog

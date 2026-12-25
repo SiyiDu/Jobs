@@ -66,19 +66,15 @@ def test_historical_dedupe_and_unknown_is_not_no_reply(tmp_path):
         assert result['counts'][kind]['submitted']==1
         assert result['counts'][kind]['unverified']==1
         assert result['counts'][kind]['waiting']==0
-    from test_recruiting import configure_mailbox
-    configure_mailbox(s)
-    state=r.sync_state();r.finish_sync(None,state['search_before'],True,'0 matches; unresolved records remain')
-    assert r.overview()['total']['unverified']==2  # Full mailbox search is not a unique job match.
 
 
 def test_rejected_after_interview_keeps_ever_advanced_and_current_counts(tmp_path):
     s=Store(tmp_path/'stages.sqlite');s.ingest('simplify:newgrad',[observation()],'init');r=Recruiting(s)
     aid=confirmed_fixture(s);p=ApplicationProgress(s)
-    # The latest email may be processed first; earlier verified stages still count historically.
+    # Earlier owner-confirmed stages count historically.
     p.update(**progress_args(s,aid,'rejected',-10))
-    p.update(**progress_args(s,aid,'interview',-100,'abcdef1234567891'))
-    p.update(**progress_args(s,aid,'assessment',-200,'abcdef1234567892'))
+    p.update(action='history',**progress_args(s,aid,'interview',-100,'abcdef1234567891'))
+    p.update(action='history',**progress_args(s,aid,'assessment',-200,'abcdef1234567892'))
     c=r.overview()['counts']['newgrad']
     assert c['submitted']==c['rejected']==c['ever_advanced']==1
     assert c['assessment']==c['interview']==0

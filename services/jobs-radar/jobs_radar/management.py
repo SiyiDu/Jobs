@@ -98,15 +98,8 @@ class Management:
                     for r in c.execute('SELECT * FROM management_documents'+selection, params) if self.valid_key(r['key'])}
             if not include_applications:
                 return result
-            from .application_timeline import pending_reviews
             from .application_records import read
             result['appliedList']={'value':read(c),'revision':0}
-            from .recruiting import authorized_mailbox, email_url
-            try: mailbox = authorized_mailbox(c, required=False)
-            except ValueError: mailbox = None
-            pending=pending_reviews(c)
-            for item in pending: item['email_url'] = email_url(item.get('message_id',''), mailbox)
-            if pending: result['applicationProgressReview']={'value':pending,'revision':0}
             return result
 
     @staticmethod

@@ -5,7 +5,6 @@ export type Job = {
     stage: string;
     received_at: number;
     summary: string;
-    email_url: string;
   } | null;
   role_family: string;
   role_basis: string;

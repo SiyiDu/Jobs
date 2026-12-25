@@ -31,6 +31,10 @@ services:
       OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
       JOBS_BROWSER_OBSERVE_ENABLED: "1"
       JOBS_BROWSER_CONTROL_ENABLED: "1"
+      JOBS_REQUIRE_OWNER_LOGIN: "1"
+      JOBS_GOOGLE_CLIENT_ID: ${JOBS_GOOGLE_CLIENT_ID:-}
+      JOBS_VAULT_KEY_FILE: /run/secrets/jobs-vault/key
+      JOBS_GOOGLE_OWNER: ${JOBS_GOOGLE_OWNER:-}
       JOBS_WEB_ROOT: /web
       JOBS_ANSWER_CONCURRENCY: ${JOBS_ANSWER_CONCURRENCY:-16}
       # Cloudflare Tunnel is the ingress; the published port stays loopback-only.
@@ -38,6 +42,7 @@ services:
     volumes:
       - ./data:/data
       - ./.web:/web:ro
+      - /home/ubuntu/.config/jobs-radar/vault:/run/secrets/jobs-vault:ro
       - /home/ubuntu/.config/jobs-radar/openai_api_key:/run/secrets/openai_api_key:ro
     restart: unless-stopped
     ports: ["127.0.0.1:8796:8796"]

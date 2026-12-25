@@ -1,6 +1,6 @@
 """Owner application records and recruiting progress."""
 from .application_records import ApplicationRecords
-from .web_inputs import ApplicationRequest, ProgressRequest, ProgressReviewRequest
+from .web_inputs import ApplicationRequest, ProgressRequest
 
 
 def register_application_routes(api, store, application_progress, management_access):
@@ -15,7 +15,3 @@ def register_application_routes(api, store, application_progress, management_acc
         if request.method == 'GET':
             return application_progress.list(application_id=request.query_params.get('application_id'))
         return application_progress.update(**payload.model_dump(exclude_unset=True), source='web-owner')
-
-    @api.route('/api/manage/progress-review', ['POST'], management_access, ProgressReviewRequest, max_bytes=2000)
-    def management_progress_review(request, payload, principal):
-        return application_progress.resolve_review(**payload.model_dump())

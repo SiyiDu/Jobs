@@ -45,10 +45,7 @@ Check the tools and parameter schemas advertised by the current session. Follow 
 | Search sources | `search_jobs` filters active postings by default. Omit `posted_within_hours` to include unknown dates. Read exact postings with `get_jobs(job_ids)`. |
 | Reproduce the website queue | `list_board_jobs(kind)` uses [board ranking](SCREENING.md#ranking). The default `unsubmitted` excludes confirmed and uncertain submissions. Omit `tiers` for all three. `added_since` uses Unix discovery time. `weekly` covers the entire kind on the first page. |
 | Find personal applications | `list_application_states(query, stage)` includes off-board records. Pass `application_id` for full history. Use `record_version` for metadata corrections through `change_application_record`, and `progress.version` for `update_application_progress`. |
-| Match recruiting mail | When supported, `list_application_states(company=...)` also matches inactive sources. With company alone, the same cursor covers applications first and then `unlinked_jobs`. These postings have no personal record to update. Check `sources` and `processed_message_ids` against the exact role, URL, location and kind. |
 | Save an explicit correction | Read `get_profiles()` then `get_profiles(profile_id)`. Use `last_sync` for `update_profile_facts` and `saved_answers.revision` for `record_profile_answers`. Preserve country and scope. Reread on conflict. |
-
-For incremental mail sync, use the mailbox and time window from `get_recruiting_sync_state`. Record ambiguous messages with `record_unmatched_recruiting_email`. Advance via `finish_recruiting_sync` only after processing all pages, writing exact matches and reporting all unresolved items. A stage change never creates submission evidence.
 
 ### Browser recovery
 
@@ -97,7 +94,7 @@ The deleted view includes retained `job_screening` rows in `trash` even when the
 
 ### Browser loading
 
-The toolbar uses counts returned with the list. Header totals use `/api/application-counts` with browser-local date boundaries. The client can omit histories and pending recruiting mail with `/api/manage/state?applications=0`. Late responses must respect the active view and newer edits.
+The toolbar uses counts returned with the list. Header totals use `/api/application-counts` with browser-local date boundaries. The client can omit histories with `/api/manage/state?applications=0`. Late responses must respect the active view and newer edits.
 
 ### Verification
 
@@ -106,8 +103,16 @@ The toolbar uses counts returned with the list. Header totals use `/api/applicat
 ## Authentication
 
 - OAuth uses PKCE S256, resource-bound tokens, refresh rotation and revocation. Approve the exact client request, redirect and scopes. Tools enforce `jobs:read` and `applications:write`.
-- Website sessions are separate. Match the browser code before running the server-only `jobs-radar approve-web <request_id>`. Production listens on loopback behind the Cloudflare Tunnel. Use `JOBS_TRUST_SESSION_PROXY=1` only with this trusted proxy configuration.
+- Sign in at `/login` with the single configured Google account. The same signed-in browser explicitly approves each new MCP connection. The Google ID token is never an MCP token. Production listens on loopback behind the Cloudflare Tunnel. Use `JOBS_TRUST_SESSION_PROXY=1` only with this trusted proxy configuration.
 - Browser observation and control are optional. Match the current session, document and revision for commands. Diagnostics upload independently. The [event log](jobs_radar/event_log.py) defines retention. Keep unresolved cases, migration evidence and recovery points out of routine cache cleanup.
+
+### Owner login and device sync
+
+Use a Google Identity Services **Web application** with JavaScript origin `https://jobs.siyidu.com`. Set `JOBS_GOOGLE_CLIENT_ID` to its public client ID and `JOBS_GOOGLE_OWNER` to the personal Google subject in the private production environment. No client secret or Gmail permission is needed. Login challenges expire in ten minutes. Website sessions renew for 30 days up to 180 days. Configuring an owner retires old browser approvals.
+
+Before a full release, provision a persistent Fernet key at `/home/ubuntu/.config/jobs-radar/vault/key` readable only by the service (UID 10001). Keep an independent private backup. Never regenerate it over an existing vault. The service reads `JOBS_VAULT_KEY_FILE` from a read-only mount. Loss of this key makes stored credentials unreadable. The server can decrypt this data. Devices keep a local copy in Chrome extension storage.
+
+Visit the website on each device after installation. Sync uses a dedicated revocable device grant, independent of Profile access and MCP. Only the account defaults, site/email choices and explicitly saved credentials sync. Cookies, verification codes and unconfirmed passwords do not. Resolve conflicting edits in the extension account settings. Disconnect stops transfers and retains local settings. Application progress remains editable manually. Existing historical mail records remain untouched. Gmail verification stays in the extension.
 
 ## Build, validate and release
 

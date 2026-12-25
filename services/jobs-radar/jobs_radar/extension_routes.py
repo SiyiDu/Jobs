@@ -7,6 +7,8 @@ from .web_inputs import PairRequest, ReceiptRequest, ResolveRequest, DeviceReque
 def register_extension_routes(api, store, extension, profiles, owner_write, receipt_access):
     from .job_title_routes import register_job_title_routes
     register_job_title_routes(api,store,receipt_access)
+    from .account_vault import register_accounts
+    register_accounts(api, store, owner_write)
 
     @api.route('/api/extension/connect', ['POST'], owner_write, PairRequest, max_bytes=1000)
     def extension_connect(request, payload, principal):

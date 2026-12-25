@@ -14,14 +14,12 @@ from jobs_radar.server import create_server
 from jobs_radar.store import Store
 from jobs_radar.web import WebAccess
 from test_auth_mcp import connect, rpc, ORIGIN
-from test_recruiting import configure_mailbox
 from test_store import observation
 
 
 def seeded(tmp_path, state, legacy_receipt=False):
     store = Store(tmp_path / 'boundary.sqlite')
     store.ingest('simplify:newgrad', [observation()], 'fixture')
-    configure_mailbox(store)
     with store.connect(True) as db:
         jid = db.execute('SELECT id FROM jobs').fetchone()[0]
         row = upsert(db, dict(id='existing-application', job_id=jid,
@@ -72,15 +70,14 @@ def request(aid, stage='applied'):
 
 
 @pytest.mark.parametrize('state',['not_started','submitted_unconfirmed','submitted','owner_undo'])
-@pytest.mark.parametrize('entry',['mcp-email','website'])
+@pytest.mark.parametrize('entry',['mcp-owner','website'])
 def test_existing_progress_preserves_submission_record_and_historical_evidence(tmp_path,state,entry):
     store, aid = seeded(tmp_path,state)
     with TestClient(create_server(store,ORIGIN).streamable_http_app(), base_url=ORIGIN,
                     headers={'X-Jobs-Protocol':'2'}) as client:
         payload = request(aid)
-        if entry == 'mcp-email':
+        if entry == 'mcp-owner':
             token,_ = connect(client,store)
-            payload.update(source='email',reference='abcde12345678901')
             before = protected(store)
             response = rpc(client,token['access_token'],'tools/call',dict(name='update_application_progress',arguments=payload)).json()['result']
             assert not response.get('isError'), response
@@ -97,11 +94,11 @@ def test_existing_progress_preserves_submission_record_and_historical_evidence(t
         assert_preserved(store,before)
 
 
-def test_new_email_progress_keeps_preexisting_receipt_flag_without_creating_confirmation(tmp_path):
+def test_new_owner_progress_keeps_preexisting_receipt_flag_without_creating_confirmation(tmp_path):
     store, aid = seeded(tmp_path,'submitted_unconfirmed',legacy_receipt=True)
     before = protected(store)
     payload = request(aid,'interview')
-    result = ApplicationProgress(store).update(**payload,source='email',reference='abcde12345678902')
+    result = ApplicationProgress(store).update(**payload,source='owner',reference='abcde12345678902')
     assert result['progress']['receipt_confirmed'] is True
     assert_preserved(store,before)
 
@@ -117,7 +114,7 @@ def test_invalid_target_rolls_back_without_creating_application_or_events(tmp_pa
         with store.connect(True) as db: db.execute('UPDATE applications SET deleted=1')
     with store.connect() as db: before = '\n'.join(db.iterdump())
     with pytest.raises(ValueError):
-        ApplicationProgress(store).update(**payload,source='email',reference='abcde12345678903')
+        ApplicationProgress(store).update(**payload,source='owner',reference='abcde12345678903')
     with store.connect() as db: assert '\n'.join(db.iterdump()) == before
 
 

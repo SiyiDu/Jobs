@@ -72,10 +72,8 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
   activeRoute.current = route;
   const [session, setSession] = useState<{
     authenticated: boolean;
-    request_id?: string;
   }>();
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
   const connect = useCallback(async () => {
     try {
       const response = await fetch("/api/session", {
@@ -83,7 +81,13 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
         headers: CLIENT_PROTOCOL_HEADERS,
       });
       if (!response.ok) throw Error("暂时无法连接，请重试");
-      setSession(await response.json());
+      const next = await response.json();
+      if (next.authenticated) {
+        const back = sessionStorage.getItem("jobs:return");
+        sessionStorage.removeItem("jobs:return");
+        if (!location.hash && back?.startsWith("#/")) location.hash = back;
+      }
+      setSession(next);
       setError("");
     } catch (e) {
       setError((e as Error).message);
@@ -104,10 +108,11 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
     return () => window.removeEventListener("hashchange", update);
   }, [connect]);
   useEffect(() => {
-    if (session?.authenticated === false) {
-      const timer = setInterval(connect, 5000);
-      return () => clearInterval(timer);
-    }
+    if (session?.authenticated) return;
+    const retry = () => void connect();
+    window.addEventListener("focus", retry);
+    const timer = setInterval(retry, session ? 30000 : 5000);
+    return () => { clearInterval(timer); window.removeEventListener("focus", retry); };
   }, [session?.authenticated, connect]);
   useEffect(() => {
     if (!session?.authenticated) return;
@@ -187,6 +192,7 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
                 },
                 {
                   id: "logout",
+                  disabled: pending > 0 || draftDirty || !!store.state.unsaved,
                   label: "退出登录",
                   onAction: async () => {
                     await fetch("/api/session", {
@@ -211,30 +217,12 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
           <PageSpinner label="正在连接 jobs" />
         ) : !session.authenticated ? (
           <section className="mx-auto my-16 flex max-w-md flex-col gap-5">
-            <h1>连接你的 jobs</h1>
-            <p className="text-muted">
-              把连接码发给有服务器访问权限的助手，批准这次浏览器登录。
-              岗位、投递记录和个人资料共用这次登录。
-            </p>
-            <code>{session.request_id || "正在连接…"}</code>
-            <div className="flex gap-2">
-              <Button
-                variant="secondary"
-                onPress={async () => {
-                  try {
-                    await navigator.clipboard.writeText(
-                      session.request_id || "",
-                    );
-                    setCopied(true);
-                  } catch {
-                    setError("请选中连接码复制");
-                  }
-                }}
-              >
-                {copied ? "已复制" : "复制连接码"}
-              </Button>
-              <Button onPress={connect}>已批准，进入</Button>
-            </div>
+            <h1 className="text-2xl font-semibold">登录 Jobs</h1>
+            <p className="text-muted">使用已绑定的 Google 账号访问岗位、投递记录和个人资料。</p>
+            <Button onPress={() => {
+              sessionStorage.setItem("jobs:return", location.hash);
+              location.assign("/login");
+            }}>使用 Google 登录</Button>
           </section>
         ) : (
           <ErrorBoundary>

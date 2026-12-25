@@ -48,7 +48,7 @@ def create_server(store, origin=None):
     from .job_tools import register_job_tools
     from .profile_tools import register_profile_tools
 
-    register_application_tools(server, store, recruiting, application_progress, require, read, write)
+    register_application_tools(server, store, application_progress, require, read, write)
     register_browser_tools(server, store, require, read, write)
     register_profile_tools(server, store, require, read, write)
     register_job_tools(server, store, recruiting, require, read, write)

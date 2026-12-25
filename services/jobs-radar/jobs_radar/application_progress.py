@@ -1,4 +1,4 @@
-"""One owner application timeline, shared by mail, management UI and MCP.
+"""One owner application timeline, shared by management UI and MCP.
 
 Application metadata and recruiting progress share the applications row; events
 are append-only and metadata edits never replace authoritative progress.
@@ -9,10 +9,10 @@ from datetime import datetime
 
 from . import application_records as records
 from .application_state import write_state
-from .application_timeline import (STAGES, TERMINAL, ASSESSMENT_TYPES, RANK, LABELS, pending_reviews, public_state, stage_label)
+from .application_timeline import (STAGES, TERMINAL, ASSESSMENT_TYPES, RANK, LABELS, public_state, stage_label)
 from .job_match import posting_key, job_index
 from .profiles import ProfileConflict
-from .recruiting import add_mail_context, authorized_mailbox, company_postings
+from .recruiting import add_posting_context, company_postings
 
 def timestamp(value):
     try:
@@ -38,7 +38,7 @@ def put(c, value):
 
 def apply_event(c, application_id, previous, *, stage, observed_at, source, reference, summary,
                 event_key, action='set', interview_round=None, is_final=None,
-                allow=False, assessment_type=None):
+                assessment_type=None):
     if stage not in STAGES: raise ValueError('Unsupported application stage')
     if action not in {'set','next_interview','correct','history'}: raise ValueError('Invalid action')
     if assessment_type is not None and (assessment_type not in ASSESSMENT_TYPES or stage!='assessment'):
@@ -66,20 +66,12 @@ def apply_event(c, application_id, previous, *, stage, observed_at, source, refe
         interview_round = interview_round or previous['round']+1
         if previous['round'] is not None and interview_round<=previous['round']:
             raise ValueError('Next interview must increase the round')
-    if source=='email' and action=='correct': raise ValueError('Corrections require owner confirmation')
-    if source!='email' and action not in {'correct','history'}:
+    if action not in {'correct','history'}:
         if previous['stage'] in TERMINAL and stage!=previous['stage']:
             raise ValueError('Use correct to reopen a finished application')
         if stage in {'accepted','offer_declined'} and previous['stage'] not in {'offer',stage}:
             raise ValueError('Record the offer first, or use an explicit correction')
     reason = 'owner_history' if action=='history' else ''
-    if source=='email' and not allow:
-        if observed_at <= previous['manual_updated_at']: reason='older_than_owner_update'
-        elif previous['observed_at'] and observed_at < previous['observed_at']: reason='older_event'
-        elif previous['stage'] in TERMINAL and stage!=previous['stage']: reason='finished_application'
-        elif RANK[stage] < RANK[previous['stage']]: reason='earlier_stage'
-        elif stage=='interview' and interview_round is not None and previous['round'] is not None and interview_round<previous['round']:
-            reason='earlier_round'
     current = dict(previous)
     if action=='history':
         # Append missing evidence without reopening a rejection or replacing its
@@ -127,60 +119,7 @@ def apply_event(c, application_id, previous, *, stage, observed_at, source, refe
 class ApplicationProgress:
     def __init__(self, store): self.store=store
 
-    def record_pending_email(self, message_id, received_at, company, stage, summary,
-                             candidate_ids=None, candidate_job_ids=None, assessment_type='unknown'):
-        """Keep verified mail visible while its exact application remains unresolved."""
-        if not isinstance(message_id,str) or len(message_id)<12 or any(x not in '0123456789abcdef' for x in message_id):
-            raise ValueError('Use the actual Gmail message ID')
-        observed=timestamp(received_at)
-        if stage not in STAGES or assessment_type not in ASSESSMENT_TYPES: raise ValueError('Invalid progress')
-        if not isinstance(company,str) or not 1<=len(company)<=100: raise ValueError('Invalid company')
-        if not isinstance(summary,str) or not 1<=len(summary)<=300: raise ValueError('Use a brief factual summary')
-        with self.store.connect(True) as c:
-            candidates=[]
-            for aid in candidate_ids or []:
-                app=c.execute('SELECT record FROM application_ledger WHERE application_id=? AND deleted=0',(aid,)).fetchone()
-                if not app or not app[0]: raise ValueError('Unknown candidate application')
-                row=json.loads(app[0])
-                candidates.append({'id':aid, **{k:row[k] for k in ('companyName','jobTitle','jobLink')}})
-            for jid in candidate_job_ids or []:
-                if not c.execute('SELECT 1 FROM jobs WHERE id=?',(jid,)).fetchone(): raise ValueError('Unknown candidate job')
-            key='email:'+message_id
-            payload=dict(job_id=key,message_id=message_id,received_at=observed,companyName=company,
-                         stage=stage,summary=summary,assessment_type=assessment_type,
-                         reason='application_match_pending',candidates=candidates,candidate_job_ids=candidate_job_ids or [])
-            old=c.execute("SELECT payload FROM application_events WHERE event_key=? AND kind='pending'",('pending:'+key,)).fetchone()
-            if old:
-                if json.loads(old[0])!=payload: raise ValueError('Pending email already has a different review')
-                return dict(duplicate=True,review=payload)
-            c.execute("INSERT INTO application_events(event_key,kind,payload,created) VALUES(?,'pending',?,?)",('pending:'+key,json.dumps(payload,ensure_ascii=False),time.time()))
-            return dict(duplicate=False,review=payload)
-
-    def resolve_review(self, review_id, application_id, expected_version, idempotency_key):
-        with self.store.connect(True) as c:
-            checksum, duplicate = self.store._idem(c,idempotency_key,
-                ['resolve-progress-review',review_id,application_id,expected_version])
-            if duplicate is not None: return duplicate
-            pending = c.execute("SELECT payload FROM application_events WHERE event_key=? AND kind='pending'", ('pending:'+review_id,)).fetchone()
-            if not pending: raise ProfileConflict('待确认记录已处理，请刷新')
-            review = json.loads(pending['payload'])
-            app = c.execute('SELECT job_id,progress FROM applications WHERE application_id=? AND record IS NOT NULL AND deleted=0', (application_id,)).fetchone()
-            if not app: raise ValueError('Application not found')
-            current = json.loads(app['progress']) if app['progress'] else None
-            if type(expected_version) is not int or not current or current['version']!=expected_version:
-                raise ProfileConflict('申请进度已更新，请重新读取后操作')
-            # The owner confirms the match. Normal timestamp/stage protections
-            # still apply, preserving a newer owner decision as historical mail.
-            mailbox = authorized_mailbox(c)
-            result = apply_event(c,application_id,current,stage=review['stage'],observed_at=review['received_at'],
-                source='email',reference=review['message_id'],summary=review['summary'],
-                event_key='email:'+mailbox+':'+review['message_id'],assessment_type=review.get('assessment_type','unknown') if review['stage']=='assessment' else None)
-            c.execute("UPDATE application_events SET kind='pending_resolved',application_id=?,job_id=? WHERE event_key=? AND kind='pending'",
-                      (application_id,app['job_id'],'pending:'+review_id))
-            c.execute('INSERT INTO idempotency VALUES(?,?,?)',(idempotency_key,checksum,json.dumps(result)))
-            return result
-
-    def list(self, query='', stage=None, limit=50, cursor=None, application_id=None, *, company=None, include_mail=False):
+    def list(self, query='', stage=None, limit=50, cursor=None, application_id=None, *, company=None):
         if not isinstance(query,str) or len(query)>200 or not 1<=limit<=100: raise ValueError('Invalid search')
         if stage is not None and stage not in STAGES: raise ValueError('Invalid stage')
         if company is not None:
@@ -211,7 +150,7 @@ class ApplicationProgress:
                 if application_id:
                     item['history']=[{**e,'from_label':stage_label(e['from'],e.get('previous_round')),
                         'to_label':stage_label(e['to'],e.get('round'),e.get('final'),e.get('assessment_type'))} for e in row['history']]
-                if company or include_mail:
+                if company or application_id:
                     item.update(job_id=row['job_id'], listing_id=listing)
                 result.append((key, item))
                 if len(result)>limit: break
@@ -227,11 +166,11 @@ class ApplicationProgress:
             index = job_index(c, keys=keys)
             for item, job_key in zip(applications, keys):
                 item['job_ids'] = sorted(index.get(job_key, ()))
-            if company or include_mail:
-                add_mail_context(c, page)
+            if company or application_id:
+                add_posting_context(c, page)
             response = dict(applications=applications,
                             next_cursor=result[limit-1][0] if len(result)>limit else None,
-                            stages=LABELS, unresolved_matches=pending_reviews(c))
+                            stages=LABELS)
             if company:
                 response['unlinked_jobs'] = [item for item in page if 'id' not in item]
             return response
@@ -239,12 +178,9 @@ class ApplicationProgress:
     def update(self, application_id, stage, expected_version, idempotency_key, summary,
                action='set', interview_round=None, is_final=None, observed_at=None,
                source='owner', reference='', assessment_type=None):
-        if source not in {'owner','web-owner','email'}: raise ValueError('Invalid source')
+        if source not in {'owner','web-owner'}: raise ValueError('Invalid source')
         if not isinstance(summary,str) or not 1<=len(summary.strip())<=300: raise ValueError('Provide a brief factual summary')
         if not isinstance(reference,str) or len(reference)>200: raise ValueError('Invalid reference')
-        if source=='email' and (len(reference)<12 or any(x not in '0123456789abcdefABCDEF' for x in reference)):
-            raise ValueError('Email updates require the actual Gmail message ID')
-        if source=='email' and observed_at is None: raise ValueError('Email updates require the actual received timestamp')
         if action=='history' and observed_at is None: raise ValueError('Historical progress requires observed_at')
         observed=timestamp(observed_at) if observed_at else time.time()
         with self.store.connect(True) as c:
@@ -256,20 +192,11 @@ class ApplicationProgress:
                           (application_id,)).fetchone()
             if not row: raise ValueError('Application not found; list application states first')
             current=json.loads(row['progress'])
-            event_key='email:'+authorized_mailbox(c)+':'+reference.lower() if source=='email' else 'update:'+idempotency_key
-            seen=c.execute('SELECT payload FROM application_events WHERE event_key=?',(event_key,)).fetchone()
-            if seen:
-                event=json.loads(seen[0])
-                if event['application_id']!=application_id or event['to']!=stage: raise ValueError('Message already belongs to another application or stage')
-                return dict(duplicate=True,applied=event['applied'],progress=public_state(current))
+            event_key='update:'+idempotency_key
             if type(expected_version) is not int or current['version']!=expected_version:
                 raise ProfileConflict('申请进度已更新，请重新读取后操作')
-            result=apply_event(c,application_id,current,stage=stage,observed_at=observed,source=source,reference=reference.lower() if source=='email' else reference,
+            result=apply_event(c,application_id,current,stage=stage,observed_at=observed,source=source,reference=reference,
                 summary=summary.strip(),event_key=event_key,action=action,interview_round=interview_round,is_final=is_final,
                 assessment_type=assessment_type)
-            if result['applied'] and source=='email':
-                for pending in pending_reviews(c):
-                    if pending['message_id']==reference.lower() and any(r['id']==application_id for r in pending['candidates']):
-                        c.execute("UPDATE application_events SET kind='pending_resolved' WHERE event_key=?",('pending:'+pending['job_id'],))
             c.execute('INSERT INTO idempotency VALUES(?,?,?)',(idempotency_key,checksum,json.dumps(result)))
             return result

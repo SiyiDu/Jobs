@@ -60,7 +60,7 @@ export class ManagementStore {
   snapshot = () => this.state;
   private set(patch: Partial<State>) {
     if (patch.docs && !this.applicationsVisible) {
-      const { appliedList, applicationProgressReview, ...docs } = patch.docs;
+      const { appliedList, ...docs } = patch.docs;
       patch = { ...patch, docs };
     }
     this.state = { ...this.state, ...patch };
@@ -104,7 +104,7 @@ export class ManagementStore {
         this.statePath() + (this.applicationsVisible ? "?" : "&") + params,
       );
       if (view === this.viewGeneration || lifecycle !== this.lifecycle)
-        // Application lists and pending reviews are complete projections. Never
+        // Application lists are complete projections. Never
         // retain an omitted review after resolution; only versioned docs merge.
         return { ...base, ...docs };
     }
@@ -114,7 +114,7 @@ export class ManagementStore {
     this.applicationsVisible = visible;
     this.viewGeneration++;
     this.generation++;
-    const { appliedList, applicationProgressReview, ...docs } = this.state.docs;
+    const { appliedList, ...docs } = this.state.docs;
     this.set({ docs, applicationsLoading: visible });
     if (this.state.authenticated) void this.refresh();
   }
@@ -349,27 +349,6 @@ export class ManagementStore {
       this.set({ docs });
       if (typeof window !== "undefined")
         window.dispatchEvent(new Event("jobs:applications-changed"));
-      return result;
-    });
-  }
-  resolveProgressReview(
-    reviewId: string,
-    row: Application,
-    key = crypto.randomUUID(),
-  ) {
-    return this.task("progress-review:" + reviewId, async (check) => {
-      if (!row.id || !row.progress) throw Error("请刷新后再确认申请进展");
-      const result = await api("/api/manage/progress-review", {
-        review_id: reviewId,
-        application_id: row.id,
-        expected_version: row.progress.version,
-        idempotency_key: key,
-      });
-      check();
-      const docs = await this.readDocuments();
-      check();
-      this.set({ docs });
-      window.dispatchEvent(new Event("jobs:applications-changed"));
       return result;
     });
   }

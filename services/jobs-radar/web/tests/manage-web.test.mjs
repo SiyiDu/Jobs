@@ -17,7 +17,6 @@ async function fixture(route='/',authenticated=true,legacy=false,applications,se
  for(const [id,resume] of Object.entries(extra.profileResumes||{}))Object.assign(records[id].profile.resumeData,resume);
  let docs={appliedList:{revision:1,value:[{id:'application-1',version:1,kind:'newgrad',jobTitle:'Software Intern',jobLink:'https://jobs.example/1',companyName:'Example',companyLink:'',date:new Date().toISOString(),status:'applied',profileName:'Intern'}]},['jobsResponses:'+ng]:{revision:1,value:[{key:'source',keywords:['source'],response:'NEWGRAD_RESPONSE',appearances:1,fromAutofill:true}]},['jobsResponses:'+intern]:{revision:1,value:[{key:'source',keywords:['source'],response:'INTERN_RESPONSE',appearances:1,fromAutofill:true}]}};
  if(applications)docs.appliedList.value=applications;
- if(extra.reviews)docs.applicationProgressReview={revision:0,value:extra.reviews};
  for(const [key,value] of Object.entries(extra.savedViews||{}))w.sessionStorage.setItem(key,JSON.stringify(value));
  if(settings)docs.settings={revision:1,value:structuredClone(settings)};
  let failProfile=false;const meta=extra.meta||{[ng]:{tag:'newgrad',isDefault:true},[intern]:{tag:'internship',isDefault:true}};
@@ -28,12 +27,7 @@ async function fixture(route='/',authenticated=true,legacy=false,applications,se
   else if(url.startsWith('/api/jobs?'))data={jobs:[],application_counts:{submitted:0},total:0,source_health:[]};
   else if(url==='/api/application-overview')data={highest_stage_counts:{newgrad:{no_answer:docs.appliedList.value.filter(r=>r.kind==='newgrad').length},internship:{no_answer:docs.appliedList.value.filter(r=>r.kind==='internship').length}}};
   else if(url.startsWith('/api/application-counts?'))data={today:1,week:1};
-  else if(url==='/api/manage/state'||url==='/api/manage/state?applications=0'){if(body){for(const c of body.changes){if((docs[c.key]?.revision||0)!==c.revision){status=409;break;}}if(status===200)for(const c of body.changes)docs[c.key]={value:c.value,revision:c.revision+1};}data=status===409?{error:'Conflict'}:docs;if(status===200&&url.endsWith('applications=0')){const {appliedList,applicationProgressReview,...rest}=data;data=rest;}}
-  else if(url==='/api/manage/progress-review'){
-    const row=docs.appliedList.value.find(r=>r.id===body.application_id),review=docs.applicationProgressReview.value.find(r=>r.job_id===body.review_id);
-    if(!row||row.progress.version!==body.expected_version){status=409;data={error:'Progress version conflict'};}
-    else{row.progress={...row.progress,stage:review.stage,version:row.progress.version+1};docs.applicationProgressReview.value=docs.applicationProgressReview.value.filter(r=>r!==review);data={applied:true};}
-  }
+  else if(url==='/api/manage/state'||url==='/api/manage/state?applications=0'){if(body){for(const c of body.changes){if((docs[c.key]?.revision||0)!==c.revision){status=409;break;}}if(status===200)for(const c of body.changes)docs[c.key]={value:c.value,revision:c.revision+1};}data=status===409?{error:'Conflict'}:docs;if(status===200&&url.endsWith('applications=0')){const {appliedList,...rest}=data;data=rest;}}
   else if(url==='/api/manage/applications'){
     if(!body)data={applications:docs.appliedList.value};
     else {for(const change of body.changes){const index=docs.appliedList.value.findIndex(r=>r.id===change.application_id);if(change.action==='create')docs.appliedList.value.push({...change.value,id:w.crypto.randomUUID(),version:1});else if(index<0||docs.appliedList.value[index].version!==change.expected_version){status=409;data={error:'Application version conflict'};break;}else if(change.action==='delete')docs.appliedList.value.splice(index,1);else docs.appliedList.value[index]={...change.value,version:change.expected_version+1};}data??={ok:true};}
@@ -45,7 +39,7 @@ async function fixture(route='/',authenticated=true,legacy=false,applications,se
   else if(url==='/api/manage/profiles/tag-migration')data=extra.tagMigration||{migratedAt:null,bothKinds:[]};
   else if(url.startsWith('/api/manage/profiles')){const [id,part]=url.split('/').slice(4);const list=()=>Object.values(records).map(r=>({id:r.id,profileName:r.profile.profileName,tag:meta[r.id]?.tag??null,isDefault:!!meta[r.id]?.isDefault,resumeFileName:r.profile.resumeData?.fileName||null,last_sync:r.last_sync}));if(part==='meta'){const m=meta[id]||={tag:null,isDefault:false};if('tag' in body)m.tag=body.tag;if(body.default)for(const other of Object.values(meta))other.isDefault=other===m;data=list();}else if(init.method==='GET'&&!id)data=list();else if(init.method==='GET')data=records[id||ng];else if(['POST','PUT'].includes(init.method)){if(failProfile||(id&&body.expected_sync!==records[id].last_sync)){status=409;data={error:'Profile version conflict'};}else{const pid=id||w.crypto.randomUUID();records[pid]={id:pid,profile:body.profile,last_sync:'v'+requests.length};if(!id&&body.tag)meta[pid]={tag:body.tag,isDefault:!!body.default};data={id:pid,last_sync:records[pid].last_sync};}}else throw Error('Unexpected profile method');}
   else throw Error('Unexpected URL '+url);
-  if(url.startsWith('/api/manage/state')&&!body&&params.has('keys')){const keys=params.get('keys').split(','),revisions=JSON.parse(params.get('since')||'{}');data=Object.fromEntries(Object.entries(data).filter(([key,doc])=>['appliedList','applicationProgressReview'].includes(key)||keys.includes(key)&&revisions[key]!==doc.revision));}
+  if(url.startsWith('/api/manage/state')&&!body&&params.has('keys')){const keys=params.get('keys').split(','),revisions=JSON.parse(params.get('since')||'{}');data=Object.fromEntries(Object.entries(data).filter(([key,doc])=>['appliedList'].includes(key)||keys.includes(key)&&revisions[key]!==doc.revision));}
   return {ok:status===200,status,json:async()=>structuredClone(data)};
  };
  w.eval(extra.bundle||bundle);const ready=()=>!authenticated?w.document.body.textContent.includes('连接你的 jobs'):route==='/profile/new'?w.document.querySelector('h1')?.textContent==='新建资料':route==='/profile'?w.document.querySelector('[aria-label="资料列表"] li'):route.startsWith('/profile')?w.document.getElementById('personal'):route.startsWith('/settings')?w.document.querySelectorAll('[role="switch"]').length>=4:/^[0-9]/.test(w.document.querySelector('.summary-strip .kpi__value')?.textContent||'');for(let i=0;i<100&&!ready();i++)await tick();await tick();await tick();
@@ -274,7 +268,7 @@ test('a registered platform switch appears in its own group and writes the same 
     assert.deepEqual(h.errors,[]);
   }finally{h.dom.window.close();}
 });
-test('unauthenticated page never reads private documents',async()=>{const h=await fixture('/',false);try{assert.equal(h.requests.length,1);assert.match(h.w.document.body.textContent,/有服务器访问权限的助手/);}finally{h.dom.window.close();}});
+test('unauthenticated page never reads private documents',async()=>{const h=await fixture('/',false);try{assert.equal(h.requests.length,1);assert.match(h.w.document.body.textContent,/使用 Google 登录/);}finally{h.dom.window.close();}});
 test('editing one application retains its Profile and uses row mutation',async()=>{const h=await fixture();try{await click(h,'编辑');fill(h,'岗位名称','Edited Intern');await tick();await click(h,'保存');await until(()=>h.docs.appliedList.value[0].jobTitle==='Edited Intern');assert.equal(h.docs.appliedList.value[0].profileName,'Intern');assert(h.requests.some(r=>r.url==='/api/manage/applications'));assert(!h.requests.some(r=>r.url==='/api/manage/state'&&r.body&&JSON.parse(r.body).changes.some(c=>c.key==='appliedList')));assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
 test('inline Profile edit saves bound revision and preserves attachments',async()=>{const h=await fixture('/profile/'+ng);try{await until(()=>h.w.document.getElementById('personal'));await click(h,'事实');fill(h,'名','Changed');await tick();await click(h,'保存更改');await until(()=>h.records[ng].profile.nameData.firstName==='Changed');const write=h.requests.find(r=>r.url==='/api/manage/profiles/'+ng&&r.body);assert.equal(JSON.parse(write.body).expected_sync,'v1');assert.deepEqual(h.records[ng].profile.resumeData,{resumeBase64:'',fileName:'',fileSize:0,dateUploaded:''});assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
 test('failed inline save retains draft and blocks navigation until retry succeeds',async()=>{const h=await fixture('/profile/'+ng);try{await until(()=>h.w.document.getElementById('personal'));await click(h,'事实');h.setFailProfile(true);fill(h,'名','Keep my draft');await tick();assert(findButton(h,'已投递').disabled);await click(h,'保存更改');await until(()=>h.w.document.body.textContent.includes('Profile version conflict'));assert([...h.w.document.querySelectorAll('input')].some(i=>i.value==='Keep my draft'));const unsaved=new h.w.Event('beforeunload',{cancelable:true});h.w.dispatchEvent(unsaved);assert(unsaved.defaultPrevented);h.setFailProfile(false);await click(h,'保存更改');await until(()=>h.records[ng].profile.nameData.firstName==='Keep my draft');await tick();const saved=new h.w.Event('beforeunload',{cancelable:true});h.w.dispatchEvent(saved);assert(!saved.defaultPrevented);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
@@ -333,22 +327,6 @@ test('applied controls restore independently by employment kind after navigation
   const persisted=JSON.parse(h.w.sessionStorage.getItem('jobs:view:applied:newgrad'));
   assert.equal(persisted.status,'interview');assert.equal(persisted.from,'2026-10-01');assert.equal(persisted.to,'2026-10-22');assert.equal(persisted.page,2);
   assert.deepEqual(h.errors,[]);
- }finally{h.dom.window.close();}
-});
-
-test('pending recruiting review requires an explicit application and sends the current progress version',async()=>{
- const row={id:'review-target',version:2,kind:'newgrad',jobTitle:'Engineer',jobLink:'',companyName:'Example',companyLink:'',date:'2026-10-20T12:00:00Z',status:'applied',profileName:'Shared',progress:{stage:'applied',version:4}};
- const review={job_id:'email:synthetic-message',message_id:'synthetic-message',received_at:1792600000,companyName:'Example',stage:'interview',label:'面试',summary:'Please choose an interview slot',candidates:[{id:row.id,companyName:row.companyName,jobTitle:row.jobTitle,jobLink:''}],email_url:'https://mail.google.com/mail/u/test/#all/synthetic-message'};
- const h=await fixture('/',true,false,[row],undefined,{reviews:[review]});
- try{
-  await click(h,'待确认进展 · 1');await click(h,'核对');
-  assert.equal(h.w.document.querySelector('a[href*="synthetic-message"]').getAttribute('href'),review.email_url);
-  await click(h,'确认对应申请');assert(h.w.document.body.textContent.includes('请选择这封邮件对应的申请'));assert(!h.requests.some(r=>r.url==='/api/manage/progress-review'));
-  await choose(h,'对应申请','Example · Engineer（全职，10/20）');
-  await click(h,'确认对应申请');await until(()=>h.docs.applicationProgressReview.value.length===0);
-  const body=JSON.parse(h.requests.find(r=>r.url==='/api/manage/progress-review').body);
-  assert.equal(body.review_id,review.job_id);assert.equal(body.application_id,row.id);assert.equal(body.expected_version,4);assert(body.idempotency_key);
-  assert(!findButton(h,'待确认进展 · 1'));assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
 

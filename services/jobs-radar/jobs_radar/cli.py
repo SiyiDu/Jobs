@@ -55,11 +55,6 @@ def main():
     commands.add_parser("serve")
     backup = commands.add_parser("backup")
     backup.add_argument("destination")
-    approve = commands.add_parser("approve-auth")
-    approve.add_argument("request_id")
-    commands.add_parser("pending-auth")
-    web = commands.add_parser('approve-web')
-    web.add_argument('request_id')
     tree = commands.add_parser('question-tree', help='Show, or turn on or off, two-round question recognition (off by default)')
     tree.add_argument('state', nargs='?', choices=['on', 'off'])
     replay_command = commands.add_parser('question-tree-replay', help='Judge a labelled question list from stdin with two-round '
@@ -157,13 +152,6 @@ def main():
         print(json.dumps({**store.health(), **store.progress()}, ensure_ascii=False, indent=2))
     elif args.command == "backup":
         print(store.backup(args.destination))
-    elif args.command in {"approve-auth", "pending-auth"}:
-        from .auth import OwnerOAuth
-        auth = OwnerOAuth(store, os.environ.get("JOBS_ORIGIN", "https://jobs.siyidu.com"))
-        print(json.dumps(auth.approve(args.request_id) if args.command == "approve-auth" else auth.pending(), ensure_ascii=False))
-    elif args.command == 'approve-web':
-        from .web import WebAccess
-        print(json.dumps(WebAccess(store,os.environ.get('JOBS_ORIGIN','https://jobs.siyidu.com')).approve(args.request_id)))
     else:
         from .server import create_server
         import uvicorn

@@ -1,8 +1,4 @@
-"""Single-owner OAuth with out-of-band SSH approval, SDK PKCE and hashed bearer tokens.
-
-No public signup or shared ATS credentials. A new connection must be explicitly approved
-by the owner through the private server CLI after matching its displayed request ID.
-"""
+"""Single-owner OAuth with browser consent, SDK PKCE and hashed bearer tokens."""
 import hashlib
 import html
 import json
@@ -77,21 +73,6 @@ class OwnerOAuth(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToke
             c.execute("INSERT INTO oauth_requests(id,client_id,params,expires) VALUES(?,?,?,?)", (rid, client.client_id, params.model_dump_json(), time.time() + 900))
         return self.origin + "/consent?request=" + rid
 
-    def pending(self):
-        with self.store.connect() as c:
-            return [{"request_id": r["id"], "client_id": r["client_id"], "redirect_uri": json.loads(r["params"])["redirect_uri"],
-                     "scopes": json.loads(r["params"])["scopes"], "browser_opened": bool(r["browser_hash"]), "approved": bool(r["approved"])}
-                    for r in c.execute("SELECT * FROM oauth_requests WHERE expires>?", (time.time(),))]
-
-    def approve(self, request_id):
-        with self.store.connect(True) as c:
-            row = c.execute("SELECT * FROM oauth_requests WHERE id=? AND expires>?", (request_id, time.time())).fetchone()
-            if not row or not row["browser_hash"]:
-                raise ValueError("Open the matching browser consent page before approving")
-            c.execute("UPDATE oauth_requests SET approved=1 WHERE id=?", (request_id,))
-            c.execute("INSERT INTO audit(event,actor,created,payload) VALUES('oauth_approval',?,?,?)", (OWNER + ":ssh-admin", time.time(), json.dumps({"request_id": request_id, "client_id": row["client_id"]})))
-            return {"approved": True, "request_id": request_id}
-
     async def consent(self, request):
         form = None
         if request.method == 'POST':
@@ -116,10 +97,18 @@ class OwnerOAuth(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToke
     def _consent(self, request, form):
         rid = request.query_params.get("request", "")
         cookie_name = "jobs_approval_" + rid.replace("-", "")
+        from .web import COOKIE
         with self.store.connect(True) as c:
             row = c.execute("SELECT * FROM oauth_requests WHERE id=? AND expires>?", (rid, time.time())).fetchone()
             if not row:
                 return HTMLResponse("This connection request expired. Start again in ChatGPT.", status_code=400)
+            from .google_login import session_prefix
+            authenticated = c.execute("SELECT 1 FROM web_sessions WHERE hash=? AND expires>? AND approved=1 AND request_id LIKE ?",
+                                      (digest(request.cookies.get(COOKIE, "")), time.time(), session_prefix()+"%")).fetchone()
+            if not authenticated:
+                if form is not None:
+                    return HTMLResponse("Sign in again to approve this connection.", status_code=403)
+                return RedirectResponse("/login?request=" + rid, 303, headers={"Cache-Control":"no-store"})
             browser = request.cookies.get(cookie_name, "")
             if not row["browser_hash"]:
                 browser = secrets.token_urlsafe(32)
@@ -130,29 +119,30 @@ class OwnerOAuth(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToke
             if request.method == "POST":
                 if request.headers.get("origin") != self.origin or not row["csrf_hash"] or not secrets.compare_digest(row["csrf_hash"], digest(str(form.get("csrf", "")))):
                     return HTMLResponse("Invalid consent request.", status_code=403)
-                if row["approved"]:
-                    code = secrets.token_urlsafe(32)
-                    auth_code = AuthorizationCode(code="", client_id=row["client_id"], scopes=params.scopes or SCOPES,
-                        expires_at=time.time() + 120, code_challenge=params.code_challenge,
-                        redirect_uri=params.redirect_uri, redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
-                        resource=self.resource, subject=OWNER)
-                    c.execute("INSERT INTO oauth_codes VALUES(?,?,?)", (digest(code), auth_code.model_dump_json(), auth_code.expires_at))
-                    c.execute("DELETE FROM oauth_requests WHERE id=?", (rid,))
-                    response = RedirectResponse(construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state, iss=self.issuer), status_code=303)
-                    response.delete_cookie(cookie_name, path="/consent")
-                    response.headers["Cache-Control"] = "no-store"
-                    response.headers["Referrer-Policy"] = "no-referrer"
-                    return response
+                c.execute("INSERT INTO audit(event,actor,created,payload) VALUES('oauth_approval',?,?,?)",
+                          (OWNER, time.time(), json.dumps({"request_id":rid, "client_id":row["client_id"]})))
+                code = secrets.token_urlsafe(32)
+                auth_code = AuthorizationCode(code="", client_id=row["client_id"], scopes=params.scopes or SCOPES,
+                    expires_at=time.time() + 120, code_challenge=params.code_challenge,
+                    redirect_uri=params.redirect_uri, redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
+                    resource=self.resource, subject=OWNER)
+                c.execute("INSERT INTO oauth_codes VALUES(?,?,?)", (digest(code), auth_code.model_dump_json(), auth_code.expires_at))
+                c.execute("DELETE FROM oauth_requests WHERE id=?", (rid,))
+                response = RedirectResponse(construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state, iss=self.issuer), status_code=303)
+                response.delete_cookie(cookie_name, path="/consent")
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["Referrer-Policy"] = "no-referrer"
+                return response
             csrf = secrets.token_urlsafe(32)
             c.execute("UPDATE oauth_requests SET csrf_hash=? WHERE id=?", (digest(csrf), rid))
-        status = "Approved. Continue to ChatGPT." if row["approved"] else "Waiting for the owner's approval."
-        page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-        <title>Connect Jobs</title><body><main><h1>Connect Jobs</h1>
-        <p>Private access to jobs and your application records.</p><p>{status}</p>
-        <p>Request ID: <strong>{html.escape(rid)}</strong></p>
-        <p>Return to: {html.escape(str(params.redirect_uri))}</p><p>Permissions: {html.escape(', '.join(params.scopes or []))}</p>
-        <p>Ask your server administrator to approve this exact request ID, then continue. Never approve a request you did not start.</p>
-        <form method="post"><input type="hidden" name="csrf" value="{csrf}"><button>Continue</button></form>
+        page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+        <title>连接 Jobs</title><body><main><h1>允许此客户端连接 Jobs？</h1>
+        <p>仅批准你刚刚发起的连接。请核对以下客户端和回调地址。</p>
+        <p>客户端 {html.escape(row["client_id"])}</p>
+        <p>回调地址 <bdi>{html.escape(str(params.redirect_uri))}</bdi></p>
+        <p>请求权限 {html.escape(', '.join(params.scopes or []))}</p>
+        <p>读取岗位、资料与投递记录。{'写入权限还允许更新资料、修改投递记录和操作浏览器。' if 'applications:write' in (params.scopes or []) else ''}</p>
+        <form method="post"><input type="hidden" name="csrf" value="{csrf}"><button>允许连接</button> <a href="/">取消</a></form>
         </main></body></html>"""
         response = HTMLResponse(page)
         response.set_cookie(cookie_name, browser, max_age=900, httponly=True, secure=self.origin.startswith("https:"), samesite="lax", path="/consent")

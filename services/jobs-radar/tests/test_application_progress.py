@@ -15,7 +15,7 @@ from jobs_radar.store import Store
 from jobs_radar.web import WebAccess
 from test_application_records import record, URL, ALIAS
 from test_store import observation
-from test_recruiting import progress_args, configure_mailbox
+from test_recruiting import progress_args
 
 
 def iso(offset=0):
@@ -26,7 +26,6 @@ def iso(offset=0):
 def subject(empty_store):
     s=empty_store
     s.ingest('simplify:newgrad',[observation(url=URL)],'progress')
-    configure_mailbox(s)
     m=Management(s)
     from jobs_radar.board import Board
     with s.connect() as c:jid=c.execute('SELECT id FROM jobs').fetchone()[0]
@@ -65,8 +64,6 @@ def test_owner_can_count_reviewed_oa_without_claiming_employer_screening(subject
     assert row['progress']['stage_label']=='OA'
     assert row['progress']['highest_stage']=='assessment'
     assert Recruiting(s).overview()['highest_stage_total']['assessment']==1
-    with pytest.raises(ValueError,match='explicit owner'):
-        p.update(**progress_args(s,aid,'assessment'),assessment_type='owner_confirmed')
 
 
 def test_owner_history_preserves_rejection_and_submission_evidence(subject):
@@ -88,8 +85,6 @@ def test_owner_history_preserves_rejection_and_submission_evidence(subject):
     with s.connect() as c:
         assert tuple(c.execute('SELECT status,attempted_at,confirmed_at,record FROM applications WHERE application_id=?',(aid,)).fetchone())==submission
     with pytest.raises(ProfileConflict):p.update(**{**args,'idempotency_key':'stale-history'})
-    with pytest.raises(ValueError,match='owner-confirmed'):
-        p.update(**{**progress_args(s,aid,'interview'), 'action':'history'})
     update(p,aid,'applied',action='correct')
     assert current(p,aid)['progress']['highest_stage']=='no_answer'
 
@@ -160,21 +155,6 @@ def test_compact_display_preserves_rejection_and_verified_advancement(subject):
     assert Recruiting(s).overview()['display_counts']['newgrad']['rejected']==1
 
 
-def test_pending_mail_visible_without_updating_or_double_counting_candidates(subject):
-    s,m,p,aid=subject
-    request=dict(message_id='abcdef1234567811',received_at=iso(-10),company='Test Employer',
-                 stage='assessment',summary='OA confirmed; requisition not specified.',candidate_ids=[aid])
-    before=Recruiting(s).overview()['total']
-    assert p.record_pending_email(**request)['duplicate'] is False
-    assert p.record_pending_email(**request)['duplicate'] is True
-    assert current(p,aid)['progress']['stage']=='applied'
-    assert Recruiting(s).overview()['total']==before
-    assert m.snapshot()['applicationProgressReview']['value'][0]['companyName']=='Test Employer'
-    with pytest.raises(ValueError):p.record_pending_email(**{**request,'candidate_ids':['missing']})
-    update(p,aid,'assessment',source='email',reference=request['message_id'],observed_at=request['received_at'])
-    assert p.list()['unresolved_matches']==[]
-
-
 def test_confirmed_offboard_screening_then_rejection_counts_once(subject):
     s,m,p,aid=subject
     doc=m.snapshot()['appliedList']
@@ -192,7 +172,7 @@ def test_confirmed_offboard_screening_then_rejection_counts_once(subject):
     assert [(r['id'], r['sources']) for r in offboard] == [('outreach-application', [])]
 
 
-def test_manual_and_email_share_ui_and_canonical_board_progress(subject):
+def test_owner_updates_share_ui_and_canonical_board_progress(subject):
     s,m,p,aid=subject
     r=Recruiting(s)
     mail=progress_args(s,aid,'assessment')
@@ -202,8 +182,6 @@ def test_manual_and_email_share_ui_and_canonical_board_progress(subject):
     update(p,aid,'phone_screen')
     assert p.list(company='Test Employer')['applications'][0]['progress']['stage']=='phone_screen'
     assert r.overview()['total']['phone_screen']==1
-    assert p.update(**progress_args(s,aid,'applied',-10,'abcdef1234567899'))['applied'] is False
-    assert current(p,aid)['progress']['stage']=='phone_screen'
 
 
 def test_unknown_round_and_repeated_interview_dedup_and_terminal_history(subject):
@@ -259,21 +237,8 @@ def test_optimistic_versions_claims_idempotency_and_incomplete_email_are_atomic(
     s,m,p,aid=subject
     update(p,aid,'assessment')
     with pytest.raises(ProfileConflict):p.update(aid,'interview',0,'stale-update','Owner reports an interview')
-    with pytest.raises(ValueError,match='timestamp'):update(p,aid,'interview',source='email',reference='abcdef1234567800')
+    with pytest.raises(ValueError,match='Invalid source'):update(p,aid,'interview',source='email',reference='abcdef1234567800')
     assert current(p,aid)['progress']['stage']=='assessment'
-
-def test_newer_email_preserves_round_and_old_email_cannot_undo_owner(subject):
-    _,_,p,aid=subject
-    update(p,aid,'interview',interview_round=2,is_final=True)
-    assert not update(p,aid,'rejected',source='email',observed_at=iso(-100),reference='abcdef1234567801')['applied']
-    update(p,aid,'interview',source='email',observed_at=iso(2),reference='abcdef1234567802')
-    assert current(p,aid)['progress']['round']==2
-    assert current(p,aid)['progress']['final'] is True
-    count=len(current(p,aid)['history'])
-    assert update(p,aid,'interview',source='email',observed_at=iso(3),reference='abcdef1234567802')['duplicate']
-    assert len(current(p,aid)['history'])==count
-    assert not update(p,aid,'interview',source='email',observed_at=iso(4),reference='abcdef1234567803',interview_round=1)['applied']
-
 
 def test_external_record_available_via_mcp_and_later_ingestion(subject):
     s,m,p,_=subject
@@ -325,7 +290,7 @@ def test_authenticated_mcp_read_update_and_readonly_scope(subject):
         assert blocked['isError']
 
 
-def test_email_progress_without_official_url_reuses_existing_application(tmp_path):
+def test_owner_progress_without_official_url_reuses_existing_application(tmp_path):
     s=Store(tmp_path/'unresolved.sqlite')
     row=observation();row['apply_url']=None
     s.ingest('simplify:newgrad',[row],'unresolved')
@@ -390,7 +355,7 @@ def test_reclassifying_recorded_video_corrects_historical_interview_count(subjec
     assert r.overview()['total']['ever_advanced']==1
 
 
-def test_email_oa_qualification_and_validation_share_the_contract(subject):
+def test_owner_oa_qualification_and_validation_share_the_contract(subject):
     s,_,p,aid=subject
     r=Recruiting(s)
     p.update(**progress_args(s,aid,'assessment'),assessment_type='screened')
@@ -400,49 +365,3 @@ def test_email_oa_qualification_and_validation_share_the_contract(subject):
         update(p,aid,'interview',assessment_type='screened')
     with pytest.raises(ValueError,match='assessment_type'):
         update(p,aid,'assessment',assessment_type='fast')
-
-
-def test_resolve_pending_match_uses_recorded_email_and_preserves_submission(subject):
-    s,m,p,aid=subject
-    message='abcdef0123456789'
-    p.record_pending_email(message,iso(-60),'Synthetic','interview','Verified invitation.',candidate_ids=[aid])
-    before=current(p,aid)['progress']
-    with s.connect() as c:
-        submission=tuple(c.execute('SELECT status,attempted_at,confirmed_at FROM applications WHERE application_id=?',(aid,)).fetchone())
-    args=dict(review_id='email:'+message,application_id=aid,expected_version=before['version'],idempotency_key='resolve-fixture')
-    with pytest.raises(ProfileConflict):p.resolve_review(**{**args,'expected_version':999})
-    assert m.snapshot()['applicationProgressReview']['value']
-    result=p.resolve_review(**args)
-    assert p.resolve_review(**args)==result
-    assert result['applied']
-    assert result['progress']['source']=='email' and result['progress']['reference']==message
-    assert result['progress']['summary']=='Verified invitation.'
-    assert 'applicationProgressReview' not in m.snapshot()
-    with s.connect() as c:
-        assert tuple(c.execute('SELECT status,attempted_at,confirmed_at FROM applications WHERE application_id=?',(aid,)).fetchone())==submission
-        assert c.execute("SELECT count(*) FROM application_events WHERE kind='pending_resolved'").fetchone()[0]==1
-
-
-def test_resolving_older_email_keeps_owner_decision_and_resolves_match(subject):
-    _,m,p,aid=subject
-    p.record_pending_email('fedcba9876543210',iso(-60),'Synthetic','assessment','Verified old OA.',assessment_type='screened')
-    update(p,aid,'rejected')
-    before=current(p,aid)['progress']
-    result=p.resolve_review('email:fedcba9876543210',aid,before['version'],'resolved-old-mail')
-    assert not result['applied']
-    assert current(p,aid)['progress']['stage']=='rejected'
-    assert 'applicationProgressReview' not in m.snapshot()
-
-
-def test_pending_review_http_keeps_auth_csrf_and_version_checks(subject):
-    s,_,p,aid=subject
-    p.record_pending_email('0123456789abcdef',iso(-30),'Synthetic','interview','Verified invitation.',candidate_ids=[aid])
-    origin='https://radar.test'
-    with TestClient(create_server(s,origin).streamable_http_app(),headers={'X-Jobs-Protocol':'2'},base_url=origin) as client:
-        payload=dict(review_id='email:0123456789abcdef',application_id=aid,expected_version=0,idempotency_key='http-match-fixture')
-        path='/api/manage/progress-review'
-        assert client.post(path,json=payload).status_code==401
-        rid=client.get('/api/session').json()['request_id'];WebAccess(s,origin).approve(rid)
-        assert client.post(path,json=payload,headers={'origin':'https://other.test'}).status_code==403
-        assert client.post(path,json={**payload,'expected_version':100},headers={'origin':origin}).status_code==409
-        assert client.post(path,json=payload,headers={'origin':origin}).json()['applied']

@@ -9,7 +9,7 @@ from .application_timeline import job_progress_value
 from .job_priority import TIER_WIDTH, order, parse, priority, ranking, recent_by_company, salary
 from .job_details import MAX_ATTEMPTS, POLICY, RETRY_AFTER
 from . import company_directions, h1b_records, posting_requirements, role_scope, title_families, title_levels
-from .recruiting import authorized_mailbox, email_url, STAGES
+from .recruiting import STAGES
 from .scope import discovery_scope
 from .dover_identity import held_jobs
 
@@ -73,7 +73,6 @@ def scope(kind, include_history=False, trash=False):
 
 
 def hydrate(rows, c, *, public=False, recent=None, h1b=None):
-    mailbox = authorized_mailbox(c,required=False)
     result = []
     for row in rows:
         item = json.loads(row['payload'])
@@ -83,8 +82,6 @@ def hydrate(rows, c, *, public=False, recent=None, h1b=None):
                     review_version=row['review_version'] or 0,
                     review=json.loads(row['review']) if row['review'] else None,
                     progress=job_progress_value(row['job_id'],row['progress']))
-        if item['progress']:
-            p=item['progress'];p['email_url']=email_url(p['message_id'],mailbox) if p['message_id'] else None
         if public:
             started=row['status']!='not_started' or row['application_version']>0
             item.update(ranking(row, started))

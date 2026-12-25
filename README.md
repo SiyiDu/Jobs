@@ -14,7 +14,7 @@ Jobs 汇集岗位、管理 Profile 和投递记录。浏览器插件负责识别
 
 实际投递使用已安装的 `jobs-apply` 技能。可用操作取决于当前工具和页面。本人使用侧边栏。AI 在页面选择「AI 接手」，确认显示「AI 正在操作」后再写入。侧栏选择「交还给我操作」可交还控制权。AI 输入不会作为本人回答学习。
 
-接口参数、邮件同步和断线恢复见 [MCP 速查](services/jobs-radar/README.md#mcp-reference)。当前可用操作以会话实际公布的工具为准。本地 `notes/open-items.md` 记录未解决问题，历史证据按需查阅。
+接口参数、账号授权和断线恢复见 [MCP 速查](services/jobs-radar/README.md#mcp-reference)。当前可用操作以会话实际公布的工具为准。本地 `notes/open-items.md` 记录未解决问题，历史证据按需查阅。
 
 ## 第一次在 Mac 或 Windows 上开发
 

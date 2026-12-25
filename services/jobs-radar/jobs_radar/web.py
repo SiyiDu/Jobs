@@ -61,9 +61,10 @@ class WebAccess:
         return True
 
     def session(self, request):
+        from .google_login import session_prefix
         token=request.cookies.get(COOKIE,'')
         with self.store.connect(read_only=True) as c:
-            return c.execute('SELECT * FROM web_sessions WHERE hash=? AND expires>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone()
+            return c.execute('SELECT * FROM web_sessions WHERE hash=? AND expires>? AND request_id LIKE ?',(hashlib.sha256(token.encode()).hexdigest(),time.time(),session_prefix()+'%')).fetchone()
 
     def authorize(self, request, *, write=False):
         current = self.session(request)
@@ -84,7 +85,9 @@ class WebAccess:
 def attach_web(server, store, origin, *, board=None, recruiting=None, application_progress=None):
     from .web_bundles import WebBundles
     bundles = WebBundles(STATIC, os.environ.get('JOBS_WEB_ROOT'))
+    from .google_login import register_login, cookie, LIFETIME, MAX_LIFETIME
     access = WebAccess(store,origin)
+    register_login(server, access, COOKIE)
     board = board if board is not None else Board(store)
     recruiting = recruiting if recruiting is not None else Recruiting(store)
     extension = ExtensionSync(store)
@@ -184,7 +187,19 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
                 with store.connect(True) as c: c.execute('DELETE FROM web_sessions WHERE hash=?',(current['hash'],))
             r=response({'ok':True}); r.delete_cookie(COOKIE,path='/'); return r
         if current:
-            return response({'authenticated':bool(current['approved']),'request_id':current['request_id']})
+            if not current['approved']:
+                return response({'authenticated':False,'request_id':current['request_id']})
+            result = response({'authenticated':True})
+            now = time.time()
+            expires = min(now + LIFETIME, current["created"] + MAX_LIFETIME)
+            if current["expires"] < expires - 86400:
+                with store.connect(True) as c:
+                    if c.execute("UPDATE web_sessions SET expires=? WHERE hash=? AND expires>?",
+                                 (expires, current["hash"], now)).rowcount:
+                        cookie(result, COOKIE, request.cookies[COOKIE], origin, int(expires - now))
+            return result
+        if os.getenv('JOBS_GOOGLE_OWNER'):
+            return response({'authenticated':False})
         now=time.time()
         with store.connect(True) as c:
             c.execute('DELETE FROM web_sessions WHERE expires<?',(now,))

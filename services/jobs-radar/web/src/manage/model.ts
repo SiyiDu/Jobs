@@ -40,18 +40,6 @@ export type Application = {
   profileSnapshot?: ProfileSnapshot;
   progress?: ApplicationProgress;
 };
-export type ProgressReview = {
-  job_id: string;
-  message_id: string;
-  received_at: number;
-  companyName: string;
-  stage: string;
-  label?: string;
-  summary: string;
-  reason?: string;
-  candidates?: { id: string; companyName: string; jobTitle: string; jobLink: string }[];
-  email_url?: string;
-};
 export type ApplicationProgress = {
   application_id: string;
   stage: string;

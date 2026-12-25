@@ -5,7 +5,6 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from starlette.testclient import TestClient
 
-from jobs_radar.auth import OwnerOAuth
 from jobs_radar.server import create_server
 from jobs_radar.store import Store
 from test_store import observation
@@ -85,15 +84,16 @@ def connect(client, store, scopes="jobs:read applications:write"):
         "code_challenge": challenge, "code_challenge_method": "S256", "scope": scopes, "resource": ORIGIN + "/mcp", "state": "test-state"}), follow_redirects=False)
     assert response.status_code in {302, 303, 307}, response.text
     consent_url = response.headers["location"]
-    rid = parse_qs(urlsplit(consent_url).query)["request"][0]
+    from jobs_radar.web import WebAccess
+    client.cookies.clear()
+    redirect = client.get(consent_url, follow_redirects=False)
+    assert redirect.status_code == 303 and redirect.headers['location'].startswith('/login?request=')
+    WebAccess(store, ORIGIN).approve(client.get('/api/session').json()['request_id'])
     consent = client.get(consent_url)
     assert consent.status_code == 200
     csrf = re.search(r'name="csrf" value="([^"]+)"', consent.text)[1]
-    # Public flow alone cannot grant access.
-    waiting = client.post(consent_url, data={"csrf": csrf}, headers={"Origin": ORIGIN}, follow_redirects=False)
-    assert waiting.status_code == 200 and "Waiting" in waiting.text
-    csrf = re.search(r'name="csrf" value="([^"]+)"', waiting.text)[1]
-    OwnerOAuth(store, ORIGIN).approve(rid)
+    bad = client.post(consent_url, data={"csrf":"wrong"}, headers={"Origin": ORIGIN})
+    assert bad.status_code == 403
     response = client.post(consent_url, data={"csrf": csrf}, headers={"Origin": ORIGIN}, follow_redirects=False)
     assert response.status_code == 303
     qs = parse_qs(urlsplit(response.headers["location"]).query)
@@ -134,7 +134,7 @@ def test_oauth_and_live_mcp_flow(tmp_path):
         tools = rpc(client, access, "tools/list").json()["result"]["tools"]
         assert 'approve_browser_login' not in {t['name'] for t in tools}
         assert len(tools) == len({t['name'] for t in tools})
-        assert {'list_application_states','update_application_progress','record_unmatched_recruiting_email',
+        assert {'list_application_states','update_application_progress',
                 'get_profiles','change_application_record','get_status'} <= {t['name'] for t in tools}
         assert next(t for t in tools if t["name"] == "change_application_record")["annotations"]["readOnlyHint"] is False
         search = rpc(client, access, "tools/call", {"name": "search_jobs", "arguments": {"location": "CA"}}).json()["result"]
@@ -164,8 +164,8 @@ def test_oauth_and_live_mcp_flow(tmp_path):
         revoked = client.post("/revoke", data={"token": refreshed.json()["refresh_token"], "client_id": client_id, "client_secret": "", "token_type_hint": "refresh_token"})
         assert revoked.status_code == 200
         assert rpc(client, refreshed.json()["access_token"], "tools/list").status_code == 401
-        # Restart preserves the OAuth connection.
-        assert OwnerOAuth(Store(store.path), ORIGIN).pending() == []
+        with Store(store.path).connect() as db:
+            assert db.execute("SELECT COUNT(*) FROM oauth_requests").fetchone()[0] == 0
 
 
 def test_readonly_scope_rejects_write(tmp_path):
@@ -198,8 +198,7 @@ def test_browser_mode_preserves_tool_and_http_contracts(tmp_path, monkeypatch):
     core = set("""
         search_jobs list_board_jobs get_jobs get_status get_company_directions set_company_direction
         get_profiles record_profile_answers update_profile_facts list_application_states
-        change_application_record update_application_progress get_recruiting_sync_state
-        finish_recruiting_sync record_unmatched_recruiting_email
+        change_application_record update_application_progress
         get_browser_history get_page_outcomes retain_browser_diagnostic
     """.split())
     commands = {'command_browser_page', 'get_browser_command', 'reconcile_browser_command'}
@@ -217,5 +216,7 @@ def test_browser_mode_preserves_tool_and_http_contracts(tmp_path, monkeypatch):
         operations = [(r.path, m) for r in routes for m in r.methods if m != 'HEAD']
         assert ('/api/manage/applications', 'GET') not in operations
         assert ('/api/manage/applications', 'POST') in operations
-        assert len(set(operations)) == len(operations) == (58 if mode == 'off' else 59)
+        assert len(set(operations)) == len(operations) == (59 if mode == 'off' else 60)
+        assert ('/api/manage/progress-review', 'POST') not in operations
+        assert ('/api/extension/accounts', 'POST') in operations
         assert ('/api/extension/receipt-decision', 'POST') in operations

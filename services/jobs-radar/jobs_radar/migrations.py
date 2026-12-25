@@ -5,6 +5,8 @@ import time
 # installations can adopt a table created before the migration was registered.
 TABLES = (
     ('001-source-screening', 'source_screening', 'stream TEXT PRIMARY KEY,policy TEXT,completed REAL'),
+    ('002-account-grants', 'account_grants', 'device_id TEXT PRIMARY KEY, device_hash TEXT, grant_hash TEXT UNIQUE'),
+    ('003-account-vault', 'account_vault', 'id INTEGER PRIMARY KEY CHECK(id=1), ciphertext BLOB NOT NULL'),
 )
 
 
