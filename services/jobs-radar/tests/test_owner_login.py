@@ -1,3 +1,8 @@
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
 import re
 import time
 from types import SimpleNamespace
@@ -93,7 +98,8 @@ def test_single_owner_and_one_use_challenge(site):
     assert client.post("/login/google", headers=HEADERS, data=token).status_code == 403
 
 
-def test_account_vault_isolated_revocable_and_versioned(site, empty_store):
+@pytest.fixture
+def account_devices(site):
     client, sign = site
 
     def device(name):
@@ -118,6 +124,11 @@ def test_account_vault_isolated_revocable_and_versioned(site, empty_store):
         )
 
     client.post("/login/google", headers=HEADERS, data=sign(), follow_redirects=False)
+    return client, device, exchange
+
+
+def test_account_vault_isolated_revocable_and_versioned(account_devices, empty_store):
+    client, device, exchange = account_devices
     pair, first = device("a")
     _, second = device("b")
     for forbidden in [pair["token"], pair["profile_token"]]:
@@ -155,3 +166,26 @@ def test_account_vault_isolated_revocable_and_versioned(site, empty_store):
     )
     assert exchange(first).status_code == 401
     assert exchange(second).status_code == 200
+
+
+def test_extension_account_transfer(account_devices):
+    """Replay a real second-device response with only in-memory example accounts."""
+    runner = (
+        Path(__file__).resolve().parent.parent.parent.parent
+        / "extensions/speedyapply-local/tests/helpers/account-transfer.mjs"
+    )
+    if not runner.exists() or not shutil.which("node"):
+        pytest.skip("Requires the extension checkout and Node")
+    _, device, exchange = account_devices
+    _, first = device("a")
+    _, second = device("b")
+    upload = json.loads(subprocess.check_output(["node", runner, "upload"], timeout=15))
+    assert exchange(first, **upload).status_code == 200
+    download = exchange(second).json()
+    assert len(download["rows"]) == 3
+    fixture = json.dumps(download, separators=(",", ":"))
+    subprocess.run(
+        ["node", runner, "download"], input=fixture, text=True, timeout=15, check=True
+    )
+    if output := os.getenv("JOBS_SYNTHETIC_TRANSFER_OUTPUT"):
+        Path(output).write_text(fixture, encoding="utf-8")

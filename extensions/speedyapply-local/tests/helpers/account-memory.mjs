@@ -20,6 +20,22 @@ export const storage = () => {
     getKeys: async () => Object.keys(values),
   };
 };
+export function device() {
+  const store = storage();
+  const get = store.get;
+  store.get = async (keys) =>
+    Array.isArray(keys)
+      ? structuredClone(
+          Object.fromEntries(keys.map((k) => [k, store.values[k]])),
+        )
+      : get(keys);
+  store.values.jobsSyncV1 = {
+    accountToken: "grant",
+    profileToken: "profile",
+    token: "device",
+  };
+  return store;
+}
 export function memoryFixture() {
   const local = storage(),
     session = storage();

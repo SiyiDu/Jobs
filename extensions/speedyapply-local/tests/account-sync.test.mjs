@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { storage, account, url } from "./helpers/account-memory.mjs";
+import { storage, account, url, device } from "./helpers/account-memory.mjs";
 import {
   bookKey,
   promptKey,
@@ -13,22 +13,6 @@ import { createSignInMemory } from "../src/custom/sign-in-memory.js";
 import { exchange } from "../src/custom/account-sync.js";
 import { saveAccountSettings } from "../src/custom/account-settings.js";
 
-function device() {
-  const store = storage();
-  const get = store.get;
-  store.get = async (keys) =>
-    Array.isArray(keys)
-      ? structuredClone(
-          Object.fromEntries(keys.map((k) => [k, store.values[k]])),
-        )
-      : get(keys);
-  store.values.jobsSyncV1 = {
-    accountToken: "grant",
-    profileToken: "profile",
-    token: "device",
-  };
-  return store;
-}
 function server() {
   const rows = {};
   let revision = 0;
