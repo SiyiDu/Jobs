@@ -145,3 +145,50 @@ test("a failed top-level navigation is temporary and never changes the applicati
   assert.equal((await read()).status, null);
   assert.equal(queueGroup((await rows())[0]), "check");
 });
+
+test("the side panel recovers a saved Breezy receipt after losing tab progress", async () => {
+  const posting = "https://fixture.breezy.hr/p/abc123-engineer";
+  const url = posting + "/apply/submitted";
+  let receipt = { url, quote: "" },
+    confirmed = false,
+    afterLookup = () => {};
+  const h = panelWorker({
+    async send(tabId, message, target) {
+      assert.equal(tabId, 1);
+      assert.equal(target.frameId, 0);
+      if (message.type === "jobs:submitted-notice-check") return receipt;
+      assert.equal(message.type, "jobs:status-refresh");
+    },
+    async fetch(endpoint, options) {
+      assert.equal(new URL(endpoint).pathname, "/api/extension/resolve");
+      assert.deepEqual(JSON.parse(options.body), { url: posting });
+      afterLookup();
+      return Response.json({
+        state: "matched",
+        application: { submitted: true, confirmed },
+      });
+    },
+  });
+  h.local.jobsSyncV1 = { token: "fixture", outbox: [] };
+  Object.assign(h.page.tab, { url, status: "complete" });
+  const read = () => h.call({ type: "jobs:panel-read", tabId: 1 });
+  assert.equal((await read()).observation, null, "an attempt is insufficient");
+
+  confirmed = true;
+  const row = await read();
+  assert.equal(row.observation?.phase, "previously-confirmed");
+  assert.equal(row.status, null);
+  assert.deepEqual(Object.keys(h.storage), []);
+  assert.deepEqual(h.local.jobsSyncV1.outbox, []);
+  assert.deepEqual(h.updates, []);
+
+  afterLookup = () => {
+    receipt = null;
+  };
+  assert.equal((await read()).observation, null, "the marker disappeared");
+  receipt = { url, quote: "" };
+  afterLookup = () => {
+    h.page.tab.url = posting + "/apply";
+  };
+  assert.equal((await read()).observation, null, "the tab changed location");
+});

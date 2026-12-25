@@ -43,7 +43,11 @@ const hint = (result) => {
     ].includes(value.theme)
       ? {
           matchValue:
-            answers || optionSpec?.selections || value.isoDate || value.answer,
+            optionSpec?.matchValue ||
+            answers ||
+            optionSpec?.selections ||
+            value.isoDate ||
+            value.answer,
         }
       : {}),
     ...(optionSpec ? { optionSpec } : {}),
@@ -261,6 +265,14 @@ export function fillRules({
               }
             : null;
       }
+      if (
+        record.theme === "salary" &&
+        row.public.component === "workable-number"
+      )
+        record.salaryReview =
+          result.status === "unmatched"
+            ? { options: [], reason: result.profileAnswer?.reason }
+            : null;
       if (
         (result.status && result.status !== "answered") ||
         typeof result.answer !== "string"

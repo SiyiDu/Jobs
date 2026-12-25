@@ -1,5 +1,8 @@
+import { createQuickSwitch } from "./quick-switch.js";
+
 // A long-lived side panel follows only the active tab in its own window.
-export function createPanelController(api, changed) {
+export function createPanelController(api, changed, open = undefined) {
+  const quickSwitch = createQuickSwitch(api, open);
   let tab,
     windowId,
     disposed = false,
@@ -58,7 +61,12 @@ export function createPanelController(api, changed) {
             documentId: result.review.documentId,
             action,
             itemId,
-            payload,
+            payload: quickSwitch.track(
+              owner.id,
+              result.review,
+              action,
+              payload,
+            ),
           });
         },
         statusAction: async (action, fieldId) => {
@@ -131,6 +139,7 @@ export function createPanelController(api, changed) {
       void refresh();
   };
   const activated = (info) => {
+    if (info.windowId === windowId) quickSwitch.cancel();
     void select(info);
   };
   const updated = (id, change) => {
@@ -140,13 +149,15 @@ export function createPanelController(api, changed) {
   };
   return {
     start() {
+      const preference = quickSwitch.start();
       api.runtime.onMessage.addListener(message);
       api.tabs.onActivated.addListener(activated);
       api.tabs.onUpdated.addListener(updated);
-      return select(undefined);
+      return Promise.all([preference, select(undefined)]);
     },
     dispose() {
       disposed = true;
+      quickSwitch.dispose();
       ++revision;
       api.runtime.onMessage.removeListener(message);
       api.tabs.onActivated.removeListener(activated);

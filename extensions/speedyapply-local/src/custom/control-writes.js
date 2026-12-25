@@ -91,6 +91,11 @@ export function writeSelect(node, values, { input = true } = {}) {
     ? node
     : null;
 }
+export const checkboxChecked = (node) =>
+  node.matches("input")
+    ? node.checked
+    : node.getAttribute("aria-checked") === "true";
+
 export async function writeChecked(
   node,
   value,
@@ -104,10 +109,7 @@ export async function writeChecked(
     node.getAttribute("aria-disabled") === "true"
   )
     return null;
-  const checked = () =>
-    node.matches("input")
-      ? node.checked
-      : node.getAttribute("aria-checked") === "true";
+  const checked = () => checkboxChecked(node);
   if (checked() !== value) JobsPageActions.click(node);
   const accepted = () =>
     JobsPageActions.live(canProceed) && node.isConnected && checked() === value;

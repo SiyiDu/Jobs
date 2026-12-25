@@ -183,3 +183,22 @@ test("Dover ignores a mismatched posting and a late response after pause", async
   f.tabs.get(1).title = "Apply for Intern at Fixture";
   assert.equal((await applicationRun(1, url, "resume")).state, "started");
 });
+
+test("independent Workday URLs for the same requisition never start a second form after submission", async () => {
+  const f = fixture();
+  await f.start(1, "acme");
+  const chooser = url("acme")
+    .replace("/applyManually", "?source=Eightfold")
+    .replace("Remote", "City");
+  f.tabs.set(2, { id: 2, url: chooser });
+  assert.equal((await applicationRun(2, chooser, "start")).state, "handed-off");
+  assert.equal((await f.read(1)).state, "started");
+  await f.start(3, "acme");
+  await f.finish(1);
+  assert.equal((await f.read(2)).state, "finished");
+  assert.equal((await f.read(3)).state, "started");
+  await assert.rejects(
+    applicationRun(2, chooser, "continue-entry"),
+    /尚未开始/,
+  );
+});

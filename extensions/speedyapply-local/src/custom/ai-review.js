@@ -217,7 +217,7 @@ export function initializeAiReview() {
       if (!item.failure && !item.responseChanged) {
         if (typeof text.answerZh === "string") item.answerZh = text.answerZh;
         if (
-          item.source !== "salary_review" &&
+          !["salary_review", "known_answer_review"].includes(item.source) &&
           typeof text.reasonZh === "string"
         )
           item.reason = text.reasonZh;
@@ -676,6 +676,7 @@ export function initializeAiReview() {
       attributes: true,
       attributeFilter: [
         "aria-invalid",
+        "data-error",
         "aria-checked",
         "aria-pressed",
         "aria-expanded",
@@ -746,11 +747,17 @@ export function initializeAiReview() {
     if (origin === "person" && !payload?.scopeOnly && payload?.continueAction)
       void tail.then((result) => {
         if (result?.ok && own.writes === tail)
-          afterAnswer(own, payload.continueAction, epoch);
+          afterAnswer(
+            own,
+            payload.continueAction,
+            epoch,
+            null,
+            payload.switchId,
+          );
       });
     return task;
   }
-  function afterAnswer(own, shown, epoch, edited = null) {
+  function afterAnswer(own, shown, epoch, edited = null, switchId = undefined) {
     if (
       active !== own ||
       own.busy ||
@@ -786,7 +793,18 @@ export function initializeAiReview() {
     void confirm({
       canProceed: () => JobsOperator.canLearn(epoch),
       step: { action: shown, keyboard: false },
+      onAdvanced: switchNotice(own, switchId, epoch),
     });
+  }
+  // Only the surface that initiated this answer can follow the completion.
+  // A write acknowledgement can precede validation and dependent fields.
+  function switchNotice(own, switchId, epoch) {
+    return () => {
+      if (!switchId || !JobsOperator.canLearn(epoch)) return;
+      void chrome.runtime
+        .sendMessage({ type: "jobs:review-advanced", id: own.id, switchId })
+        .catch(() => {});
+    };
   }
   const { write, confirm, stepChange } = reviewActions({
     activeReview: () => active,
@@ -813,7 +831,14 @@ export function initializeAiReview() {
       own.refresh();
       return { error: stepChange(next) };
     }
-    const ok = await confirm({ step: { action: next, keyboard } });
+    const ok = await confirm({
+      step: { action: next, keyboard },
+      onAdvanced: switchNotice(
+        own,
+        payload?.switchId,
+        JobsOperator.read().epoch,
+      ),
+    });
     if (own.stepChanged) return { error: stepChange(own.stepChanged) };
     return !ok && active === own && own.items.size > before
       ? { ok, added: own.items.size - before }

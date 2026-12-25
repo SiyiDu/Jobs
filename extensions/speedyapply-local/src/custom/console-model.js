@@ -44,6 +44,7 @@ const checkPhases = new Set([
   "mail-error",
   "mail-auth",
   "mail-timeout",
+  "mail-binding",
   "mail-account",
 ]);
 

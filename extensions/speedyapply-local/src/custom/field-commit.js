@@ -3,6 +3,7 @@ import {
   writeChecked,
   writeChoice,
   writeText,
+  checkboxChecked,
 } from "./control-writes.js";
 import { controlNote } from "./control-observations.js";
 import { JobsPageActions } from "./page-actions.js";
@@ -147,14 +148,14 @@ export function fieldCommit({ ctx, component, read, replacement, plainText }) {
         !valid() ||
         group.some(
           (other) =>
-            other.checked !== desired.has(id(other)) &&
+            checkboxChecked(other) !== desired.has(id(other)) &&
             (other.disabled || other.getAttribute("aria-disabled") === "true"),
         )
       )
         throw Error("Option is disabled or changed");
       for (const other of group) {
         if (!valid()) throw Error("Checkbox group changed while answering");
-        if (other.checked !== desired.has(id(other))) {
+        if (checkboxChecked(other) !== desired.has(id(other))) {
           if (other.disabled || other.getAttribute("aria-disabled") === "true")
             throw Error("Option is disabled");
           if (
@@ -167,7 +168,9 @@ export function fieldCommit({ ctx, component, read, replacement, plainText }) {
       }
       const committed = () =>
         valid() &&
-        group.every((other) => other.checked === desired.has(id(other)));
+        group.every(
+          (other) => checkboxChecked(other) === desired.has(id(other)),
+        );
       if (
         !committed() &&
         !(await JobsDOMWait?.until(committed, {

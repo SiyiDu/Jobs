@@ -39,6 +39,31 @@ test("age limits reverse the answer for under and at least", () => {
   assert.equal(answer("Are you at least 18 years of age?"), "Yes");
 });
 
+test("highest education can report college attendance without claiming a degree", () => {
+  const options = ["High School", "Bachelors", "Some College"];
+  const current = { options, now: "2026-12-21", inputType: "select-one" };
+  const asked = "What is your highest education?*";
+  const applicant = profile();
+  assert.equal(
+    api.select(api.resolve(asked, applicant, current), options),
+    "Some College",
+  );
+  assert.equal(
+    api.select(
+      api.resolve("Highest completed education", applicant, current),
+      options,
+    ),
+    "High School",
+  );
+  const awarded = profile({
+    applicationData: { highestCompletedEducation: "Bachelor's" },
+  });
+  assert.equal(
+    api.select(api.resolve(asked, awarded, current), options),
+    "Bachelors",
+  );
+});
+
 test("typed answers: completed degree and attending are independent facts with conflicts blocked", () => {
   assert.equal(answer("Highest completed education"), "High School");
   assert.equal(

@@ -189,23 +189,34 @@ export function eeoSpec(topic, employment = {}, context = {}) {
   if (topic === "disability") {
     const value = employment.disability;
     if (value === true)
-      return spec([
+      return spec(
         [
-          "Yes",
-          "Yes, I have a disability",
-          "Yes, I have a disability (or previously had a disability)",
-          "Yes, I have a disability, or have had one in the past",
+          [
+            "Yes",
+            "Yes, I have a disability",
+            "Yes, I have a disability (or previously had a disability)",
+            "Yes, I have a disability, or have had one in the past",
+            "Yes, I have a disability or have had one in the past",
+          ],
         ],
-      ]);
+        { matchValue: "I have a disability or have had one in the past." },
+      );
     if (value === false)
-      return spec([
+      return spec(
         [
-          "No",
-          "No, I do not have a disability",
-          "No, I do not have a disability and have not had one in the past",
-          "No, I don't have a disability",
+          [
+            "No",
+            "No, I do not have a disability",
+            "No, I do not have a disability and have not had one in the past",
+            "No, I do not have a disability and I have not had one in the past",
+            "No, I don't have a disability",
+          ],
         ],
-      ]);
+        {
+          matchValue:
+            "I do not have a disability and have not had one in the past.",
+        },
+      );
     return undisclosed(value) ? decline() : null;
   }
   if (topic === "veteran" || topic === "protected_veteran") {
@@ -213,14 +224,29 @@ export function eeoSpec(topic, employment = {}, context = {}) {
     // "Not a veteran" is exact wording only: "No" alone may belong to a
     // protected-veteran question with a different meaning.
     if (value === false)
-      return spec([
+      return spec(
         [
-          "No",
-          "I am not a veteran",
-          "I do not identify as a veteran",
-          "I am not a protected veteran",
+          ...(employment.militaryService === "never"
+            ? [
+                [
+                  "I am not a veteran and I have not served in the Armed Forces of the United States of America",
+                ],
+              ]
+            : []),
+          [
+            "No",
+            "I am not a veteran",
+            "I do not identify as a veteran",
+            "I am not a protected veteran",
+          ],
         ],
-      ]);
+        {
+          matchValue:
+            employment.militaryService === "never"
+              ? "I am not a veteran and I have never served in the military."
+              : "I am not a veteran.",
+        },
+      );
     if (value === true && topic === "veteran" && context.knownQuestion)
       return spec([["Yes", "I am a veteran", "I identify as a veteran"]]);
     return undisclosed(value) ? decline() : null;

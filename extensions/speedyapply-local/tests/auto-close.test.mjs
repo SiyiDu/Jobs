@@ -265,11 +265,9 @@ test("a redirect closes only a Jobs tab using the saved original posting", async
   assert.ok(f.runUrls.every((runUrl) => runUrl === posting));
 });
 
-test("a submission attempt, ready button, user action or failed write never closes", async (t) => {
+test("a submission attempt, ready button or user action never closes", async (t) => {
   const h = fixture(t);
   for (const phase of [
-    "receipt-unsaved",
-    "applied-sync-failed",
     "submitting",
     "submission-unconfirmed",
     "submission-error",
@@ -352,7 +350,7 @@ test("foreign senders, frames, stale countdown messages and forged sources canno
   assert.deepEqual(h.removed, []);
 });
 
-test("only a positive local receipt acknowledgement for this page permits immediate closure", async (t) => {
+test("a current site receipt closes after the local write settles, including sync failure", async (t) => {
   for (const kind of ["saved", "failed", "navigation", "weak", "attempt"]) {
     const h = fixture(t);
     const send = h.w.chrome.runtime.sendMessage;
@@ -370,7 +368,7 @@ test("only a positive local receipt acknowledgement for this page permits immedi
     const phases = [];
     h.w.JobsPageSession.attachStatus((phase, metadata) => {
       phases.push(phase);
-      if (!metadata?.receiptSaved) return;
+      if (!metadata?.receiptSaved && phase !== "receipt-unsaved") return;
       assert.equal(metadata.jobUrl, jobLink);
       h.offer({ phase, jobUrl: metadata.jobUrl });
     });
@@ -392,7 +390,11 @@ test("only a positive local receipt acknowledgement for this page permits immedi
     if (kind === "failed") await assert.rejects(operation, /write failed/);
     else await operation;
     await tick();
-    assert.deepEqual(h.removed, kind === "saved" ? [7] : [], kind);
+    assert.deepEqual(
+      h.removed,
+      ["saved", "weak", "failed"].includes(kind) ? [7] : [],
+      kind,
+    );
     assert.equal(
       phases.includes("receipt-unsaved"),
       ["weak", "failed"].includes(kind),

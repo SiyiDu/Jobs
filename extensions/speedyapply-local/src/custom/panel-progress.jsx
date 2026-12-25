@@ -162,11 +162,15 @@ export function PanelProgress({
   useEffect(() => {
     const view = createReviewView();
     view.attach(container.current, container.current, () => {});
-    const controller = createPanelController(chrome, (next) => {
-      setState(next);
-      setError("");
-      view.show(next.review?.data || null, next.act);
-    });
+    const controller = createPanelController(
+      chrome,
+      (next) => {
+        setState(next);
+        setError("");
+        view.show(next.review?.data || null, next.act);
+      },
+      focusPage,
+    );
     void controller.start();
     return () => {
       controller.dispose();
@@ -245,9 +249,7 @@ export function PanelProgress({
               ))}
             </div>
             {state.status.signInMethods.includes("email") && (
-              <p className="popup-hint">
-                选 Email 后，下次自动进入邮箱登录。
-              </p>
+              <p className="popup-hint">选 Email 后，下次自动进入邮箱登录。</p>
             )}
           </>
         )}

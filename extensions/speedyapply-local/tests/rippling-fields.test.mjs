@@ -131,3 +131,130 @@ test("Rippling accepts the same phone number after its input mask formats it", a
     f.window.close();
   }
 });
+
+test("Rippling reads a required radio group's heading separately from its choices", async () => {
+  const question =
+    "Will you now or in the future require visa sponsorship for employment at Example?";
+  const f = fixture(`
+    <div>
+      <div><p>${question}</p></div>
+      <div data-testid="field"><div>
+        <div data-testid="customQuestions.example.sponsorship" role="radiogroup">
+          <div role="radio" aria-checked="false" aria-labelledby="yes-caption">
+            <input type="radio" name="sponsorship" aria-hidden="true" hidden>
+            <div id="yes-caption"><p>Yes</p></div>
+          </div>
+          <div role="radio" aria-checked="false" aria-labelledby="no-caption">
+            <input type="radio" name="sponsorship" aria-hidden="true" hidden>
+            <div id="no-caption"><p>No</p></div>
+          </div>
+        </div>
+      </div></div>
+    </div>
+    <div>
+      <div><p>Additional information</p></div>
+      <div data-testid="field"><input data-testid="customQuestions.example.details"></div>
+    </div>`);
+  try {
+    const marker = f.window.document.createElement("div");
+    f.root.querySelector("p").append(marker);
+    const getComputedStyle = f.window.getComputedStyle.bind(f.window);
+    f.window.getComputedStyle = (node, pseudo) =>
+      node === marker && pseudo === "::after"
+        ? { content: '"*"' }
+        : getComputedStyle(node, pseudo);
+
+    const [row, details] = f.reader.scan();
+    const options = row.public.options.map(({ label }) => label);
+    assert.equal(row.public.question, question);
+    assert.deepEqual(options, ["Yes", "No"]);
+    assert.equal(row.public.required, true);
+    assert.equal(row.public.completion, "required-empty");
+    assert.equal(details.public.question, "Additional information");
+    assert.equal(details.public.required, false);
+
+    const profile = {
+      addressData: { country: "United States" },
+      applicationData: { sponsorshipFuture: true },
+    };
+    const answer = JobsProfileAnswers.resolve(question, profile, {
+      questionType: "sponsorship",
+      options,
+    });
+    const selection = JobsProfileAnswers.select(answer, options);
+    assert.equal(selection, "Yes");
+    const yes = row.node.querySelector('[aria-labelledby="yes-caption"]');
+    yes.addEventListener("click", () =>
+      yes.setAttribute("aria-checked", "true"),
+    );
+    assert.equal(
+      await JobsControlFields.chooseSpec(row.node, selection, { root: f.root }),
+      row.node,
+    );
+    assert.equal(f.reader.response(f.reader.scan()[0])?.response, "Yes");
+  } finally {
+    f.window.close();
+  }
+});
+
+test("Rippling keeps a described radio group and its neighboring SMS consent separate", () => {
+  const options = ["A", "B", "C", "D", "None of the above"];
+  const question = "Which credential do you hold?";
+  const instructions = "If you choose A, attach supporting documentation.";
+  const smsQuestion = "Check Yes or No to receive text message updates.";
+  const f = fixture(`
+    <div>
+      <div><div><p>${question}</p></div><div><div class="ATS_htmlPreview"><p>${instructions}</p></div></div></div>
+      <div data-testid="field"><div>
+        <div data-testid="customQuestions.example.credentials" role="radiogroup">
+          ${options
+            .map(
+              (label) =>
+                `<div role="radio" aria-checked="false">${label}</div>`,
+            )
+            .join("")}
+        </div>
+        <div data-testid="screen-reader-only"></div>
+      </div></div>
+      <div><button type="button">Clear selection</button></div>
+    </div>
+    <div>
+      <p>Check <strong>Yes</strong> or <strong>No</strong> to receive text message updates.</p>
+      <div data-testid="field"><div>
+        <div role="radiogroup" data-testid="sms_opt_in">
+          <div role="radio" aria-checked="false">Yes</div>
+          <div role="radio" aria-checked="false">No</div>
+        </div>
+        <div data-testid="screen-reader-only"></div>
+      </div></div>
+    </div>`);
+  try {
+    const marker = f.window.document.createElement("div");
+    f.root.querySelector("p").append(marker);
+    const getComputedStyle = f.window.getComputedStyle.bind(f.window);
+    f.window.getComputedStyle = (node, pseudo) =>
+      node === marker && pseudo === "::after"
+        ? { content: '"*"' }
+        : getComputedStyle(node, pseudo);
+
+    const [credential, sms] = f.reader.scan();
+    assert.equal(credential.public.question, question);
+    assert.equal(credential.reviewDescription, instructions);
+    assert.ok(credential.description.includes(instructions));
+    assert.deepEqual(
+      credential.public.options.map(({ label }) => label),
+      options,
+    );
+    assert.equal(credential.public.required, true);
+
+    assert.equal(sms.public.question, smsQuestion);
+    assert.deepEqual(
+      sms.public.options.map(({ label }) => label),
+      ["Yes", "No"],
+    );
+    assert.equal(sms.public.supported, true);
+    assert.equal(sms.public.required, false);
+  } finally {
+    f.window.close();
+  }
+});

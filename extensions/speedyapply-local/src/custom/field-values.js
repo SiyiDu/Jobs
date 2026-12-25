@@ -3,6 +3,7 @@ import { text, adjacentCaption, controlSelector } from "./field-context.js";
 import { calendarDate } from "./calendar-date.js";
 import { fileField } from "./file-field.js";
 import { emailVerificationSelector } from "./email-verification.js";
+import { checkboxChecked } from "./control-writes.js";
 
 // A select's "nothing chosen" entry that uses a sentinel value instead of an
 // empty one (JazzHR "No answer" = 0, "-- Select --" = -1). Only the first
@@ -251,15 +252,9 @@ function checkboxPrompt(node, parent, ctx) {
   return "";
 }
 
-function checkboxField(node, kind, ctx) {
+function checkboxField(node, ctx) {
   const { platform, labelled, titleSelector } = ctx;
-  const value = (
-    kind === "checkbox"
-      ? node.checked
-      : node.getAttribute("aria-checked") === "true"
-  )
-    ? true
-    : "";
+  const value = checkboxChecked(node) ? true : "";
   const parent = node.closest(
     ["fieldset", '[role="group"]', platform.questionBox]
       .filter(Boolean)
@@ -349,13 +344,14 @@ function readValue(
     );
   } else if (choice?.multiple) {
     // The fieldset is the question; unchecked options are not unanswered questions.
-    group = Array.from(node.querySelectorAll('input[type="checkbox"]')).filter(
-      visible,
-    );
+    group = (
+      choice.group ||
+      Array.from(node.querySelectorAll('input[type="checkbox"]'))
+    ).filter(visible);
     options = group
       .filter(availableChoice)
       .map((other) => ({ value: id(other), label: labelled(other) }));
-    value = group.filter((other) => other.checked).map(id);
+    value = group.filter(checkboxChecked).map(id);
     label = choice.question || question(node, true);
     supported = options.length > 0 && options.every((option) => option.label);
   } else if (facts) {
@@ -387,7 +383,7 @@ function readValue(
   } else if (kind === "select-one" || kind === "select-multiple") {
     ({ options, value } = selectField(node, platform));
   } else if (kind === "checkbox" || kind === "custom-checkbox") {
-    ({ value, label, supported } = checkboxField(node, kind, ctx));
+    ({ value, label, supported } = checkboxField(node, ctx));
   } else if (kind === "file") {
     value = node.files?.length ? "[attached]" : "";
     supported = false;

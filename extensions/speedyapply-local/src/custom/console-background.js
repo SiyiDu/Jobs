@@ -300,7 +300,7 @@ export function initializeConsoleBackground() {
         // The side panel only needs counts; review bodies stay unread.
         return {
           tabs: await consoleSnapshot({
-            reviews: isConsole(sender),
+            reviews: isConsole(sender) && !message.summaryOnly,
             tabIds: message.tabIds,
           }),
         };

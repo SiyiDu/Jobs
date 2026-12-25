@@ -708,3 +708,99 @@ test("Avature hosted registration keeps its posting across steps but not tenants
     }
   }
 });
+
+test("Google sign-in retains the Jobs run through Workday receipt and automatic close", async () => {
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  const records = {};
+  chrome.storage.session.get = async (key) => ({ [key]: records[key] });
+  chrome.storage.session.set = async (data) => Object.assign(records, data);
+  chrome.runtime = { id: "extension" };
+  store.tabs.set(1, { url: JobsBrand.origin });
+  store.tabs.set(2, { url: posting });
+  store.opened({ id: 2, openerTabId: 1 });
+  await realApplicationRun(2, posting, "start");
+  const before = await realApplicationRun(2, posting, "read");
+  const provider = "https://accounts.google.com/v3/signin/identifier";
+  store.tabs.set(2, { url: provider });
+  store.updated(2, { url: provider });
+  assert.equal((await realApplicationRun(2, provider, "read")).state, "");
+  store.tabs.set(2, { url: posting });
+  assert.deepEqual(await realApplicationRun(2, posting, "read"), before);
+  const url = login.replace("/login", "/jobTasks/completed/application");
+  store.tabs.set(2, { url });
+  store.updated(2, { url });
+  const status = await storePanelStatus(2, {
+    url,
+    documentUrl: url,
+    documentId: "top",
+    id: "receipt",
+    phase: "confirmed",
+    closeReason: "submitted",
+  });
+  assert.equal(status.applicationId, before.id);
+  assert.equal(status.closeReason, "submitted");
+  const request = {
+    type: "jobs:auto-close",
+    url,
+    reason: "submitted",
+    sourceDocumentId: "top",
+  };
+  const removed = [];
+  chrome.tabs.sendMessage = async () => request;
+  chrome.tabs.remove = async (id) => removed.push(id);
+  await handleAutoClose(request, {
+    id: chrome.runtime.id,
+    tab: { id: 2 },
+    frameId: 0,
+    documentId: "top",
+  });
+  assert.deepEqual(removed, [2]);
+});
+
+test("a branded Eightfold Apply reaches the matching Workday tenant only from its own board", async () => {
+  const source = "https://jobs.acme.com/careers/job/123456";
+  const target = posting.replace("/applyManually", "?source=Eightfold");
+  for (const [origin, destination, expected] of [
+    ["https://jobs.acme.com", target, "started"],
+    ["https://jobs.other.com", target, ""],
+    ["https://jobs.acme.com", target.replace("acme.", "other."), ""],
+  ]) {
+    const store = sessionStorage();
+    initializeApplicationRuns();
+    store.tabs.set(1, { url: JobsBrand.origin });
+    store.tabs.set(2, { url: source });
+    store.opened({ id: 2, openerTabId: 1, url: source });
+    await realApplicationRun(2, source, "start");
+    const before = await realApplicationRun(2, source, "read");
+    await realApplicationRun(2, source, "enter", undefined, undefined, true);
+    store.tabs.set(2, { url: destination });
+    store.updated(2, { url: destination });
+    const next = await realApplicationRun(2, destination, "read", undefined, {
+      origin,
+    });
+    assert.equal(next.state, expected);
+    if (expected) {
+      assert.equal(next.id, before.id);
+      assert.equal(next.fromJobs, true);
+      assert.equal(
+        (await realApplicationRun(2, posting, "read")).id,
+        before.id,
+      );
+    }
+  }
+});
+
+test("a Google round trip preserves a pause and cannot start another requisition", async () => {
+  sessionStorage();
+  const provider = "https://accounts.google.com/signin";
+  await realApplicationRun(2, posting, "start");
+  await realApplicationRun(2, posting, "pause");
+  const paused = await realApplicationRun(2, posting, "read");
+  await realApplicationRun(2, provider, "read");
+  assert.deepEqual(await realApplicationRun(2, posting, "read"), paused);
+  await realApplicationRun(2, provider, "read");
+  const other = await realApplicationRun(2, posting.replace("_R1", "_R2"), "read");
+  assert.equal(other.state, "");
+  assert.equal(other.fromJobs, false);
+});

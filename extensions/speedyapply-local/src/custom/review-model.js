@@ -336,10 +336,12 @@ export function reviewModel(
           item.error ||
           (incomplete &&
             !row.public.invalid &&
-            completionIssueLabel({
-              reason: row.public.completion,
-              why: fieldDecision(row.node)?.reason,
-            })) ||
+            (item.source === "known_answer_review" && unchanged
+              ? item.reason
+              : completionIssueLabel({
+                  reason: row.public.completion,
+                  why: fieldDecision(row.node)?.reason,
+                }))) ||
           "",
       });
     }

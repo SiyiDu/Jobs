@@ -187,6 +187,21 @@ export function profileFacts({
             profile?.websiteData?.github || profile?.websiteData?.linkedin;
       }
       if (
+        rule.includePartialEducation &&
+        /^(?:high school(?: diploma)?|ged)$/i.test(
+          String(value ?? "").trim(),
+        ) &&
+        context.options?.some((label) => normalize(label) === "some college") &&
+        profile?.educationData?.some(
+          (row) =>
+            educationHistory(row, context.now).attending === true &&
+            degreeTiers(row.degree)
+              .flat()
+              .some((label) => /^(?:associate|bachelor)\b/i.test(label)),
+        )
+      )
+        value = "Some College";
+      if (
         rule.profileOnly &&
         profile?.[group] &&
         (value == null || (typeof value === "string" && !value.trim()))

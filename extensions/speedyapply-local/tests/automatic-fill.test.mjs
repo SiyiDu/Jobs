@@ -755,6 +755,67 @@ test("a committed answer reveals the next question and the last choice advances 
   assert.equal(h.w.JobsAIReview.pending(), false);
 });
 
+test("only the last validated answer notifies its originating review surface", async (t) => {
+  const listeners = [],
+    notices = [];
+  const h = setup(
+    choice("First preference") + choice("Second preference"),
+    async ({ fields }) =>
+      fields.map((field) =>
+        confirmedAnswer(field, {
+          fieldId: field.fieldId,
+          state: "needs_input",
+          value: null,
+          source: "unknown",
+        }),
+      ),
+    { listeners },
+  );
+  t.after(h.close);
+  const runtime = h.w.chrome.runtime,
+    send = runtime.sendMessage;
+  runtime.sendMessage = async (message) => {
+    if (message.type !== "jobs:review-advanced") return send(message);
+    assert.equal(h.clicks(), 1);
+    notices.push(structuredClone(message));
+  };
+  await h.run({ autoConfirm: true });
+  const form = h.w.document.querySelector("form");
+  const answer = async (index, switchId) => {
+    const review = h.w.JobsAIReview.remoteState(form);
+    const { itemId, version } = review.items[index];
+    const result = await new Promise((resolve) => {
+      for (const fn of listeners)
+        fn(
+          {
+            type: "jobs:review-command",
+            id: review.id,
+            action: "answer",
+            itemId,
+            payload: {
+              version,
+              value: "x",
+              continueAction: review.action,
+              switchId,
+            },
+          },
+          { id: runtime.id },
+          resolve,
+        );
+    });
+    assert.equal(result.ok, true, result.error);
+    return review.id;
+  };
+  await answer(0, "first");
+  assert.deepEqual(notices, []);
+  const id = await answer(1, "last");
+  for (let i = 0; i < 100 && !notices.length; i++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(notices, [
+    { type: "jobs:review-advanced", id, switchId: "last" },
+  ]);
+});
+
 test("a required Workday follow-up is filled while review still waits for confirmation", async (t) => {
   const requested = [];
   const h = setup(

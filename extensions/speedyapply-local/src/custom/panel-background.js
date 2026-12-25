@@ -10,7 +10,11 @@ import { readOperator } from "./operator-background.js";
 import { readCompletionIssues } from "./completion-issues.js";
 import { isWorkdayReceipt } from "./receipt-sites.js";
 import { readSubmitAttempt, submissionJobForPage } from "./tab-submissions.js";
-import { autoCloseReason } from "./status-catalog.js";
+import {
+  autoCloseReason,
+  receiptSettled,
+  statusText,
+} from "./status-catalog.js";
 import { validEmailVerificationCode } from "./email-verification.js";
 import { withAvailabilityReceipt } from "./panel-availability.js";
 import { validAvailabilityPosting } from "./availability-context.js";
@@ -148,19 +152,31 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
             throw Error("Application location changed");
         }
       }
-      const phase =
+      const reportedPhase =
         typeof message.phase === "string" && message.phase.length <= 80
           ? message.phase
           : "";
       const documentUrl = message.documentUrl || sender.url;
+      // The first observation stops filling. Publish a terminal phase only
+      // when its local write has returned (success or failure).
+      const provisional =
+        autoCloseReason(reportedPhase) === "submitted" &&
+        !receiptSettled(reportedPhase, message.receiptSaved) &&
+        message.receiptSettled !== true;
+      const phase = provisional
+        ? reportedPhase === "previously-confirmed"
+          ? "submission-unconfirmed"
+          : "receipt-recording"
+        : reportedPhase;
       const reason = autoCloseReason(phase, message.availabilityState);
+      const text = provisional ? statusText(phase) : message.text;
       const posting = message.availabilityPosting;
       const publication = {
         id: message.id,
         documentId: sender.documentId,
         url: await panelStatusLocation(tab.url),
         documentUrl: await panelStatusLocation(documentUrl),
-        text: message.text,
+        text,
         blockers: readCompletionIssues(message.blockers),
         phase,
         ...(["email-verification", "account-verification"].includes(phase) &&
@@ -206,9 +222,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
             }
           : {}),
         closeReason:
-          reason === "submitted" &&
-          (message.submissionUrl !== documentUrl ||
-            message.receiptSaved !== true)
+          reason === "submitted" && message.submissionUrl !== documentUrl
             ? ""
             : reason,
         ...(phase === "confirmed" && typeof message.jobUrl === "string"
@@ -246,7 +260,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       // Applications wait in background tabs while the person answers in the
       // console. Memory Saver must not discard (and reload) a live form; a
       // page the site has confirmed may be discarded again.
-      const keep = !["confirmed", "already-applied"].includes(message.phase);
+      const keep = reason !== "submitted";
       if (tab.autoDiscardable !== !keep)
         await chrome.tabs
           .update(sender.tab.id, { autoDiscardable: !keep })
@@ -259,7 +273,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
             type: "jobs:page-status",
             data: {
               id: message.id,
-              text: message.text,
+              text,
               canFill: message.canFill === true,
               documentId: sender.documentId,
               close: {

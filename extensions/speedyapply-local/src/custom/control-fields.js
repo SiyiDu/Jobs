@@ -50,7 +50,9 @@ import { JobsAshbyControls } from "./ashby-controls.js";
 import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
 import { JobsTeslaControls } from "./tesla-controls.js";
 import { JobsTextDateControls } from "./text-date-controls.js";
+import { JobsWorkableNumberControls } from "./workable-number-controls.js";
 import { JobsAriaControls } from "./aria-controls.js";
+import { JobsCitadelDropdown } from "./citadel-fields.js";
 import { controlNote, controlTrace } from "./control-observations.js";
 import { recordCorpusOptions } from "./corpus-observations.js";
 import { JobsPlatformConfig } from "./platform-config.js";
@@ -227,6 +229,8 @@ const registry = [
   ["ashby-saved", JobsAshbySavedControls],
   ["tesla-calendar", JobsTeslaControls],
   ["text-date", JobsTextDateControls],
+  ["workable-number", JobsWorkableNumberControls],
+  ["citadel-dropdown", JobsCitadelDropdown],
   ["aria-combobox", JobsAriaControls, null, true],
 ];
 const discoverable = () => registry.filter(([, api]) => api.find);
@@ -671,7 +675,13 @@ async function chooseDynamic(
         timeout,
       },
     );
-    if (committed || picked || !JobsPageActions.live(canProceed)) break;
+    if (
+      committed ||
+      picked ||
+      (wanted.stopOnCandidates && labels.length) ||
+      !JobsPageActions.live(canProceed)
+    )
+      break;
   }
   const seen = {
     options: labels.slice(0, 60),

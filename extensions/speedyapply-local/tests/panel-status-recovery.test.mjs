@@ -88,6 +88,35 @@ function fixture(t, initialUrl = url, fetch = undefined) {
   return { ...h, w, present, requests, read };
 }
 
+test("inline confirmation and panel recovery share the close decision even after a failed save", async (t) => {
+  const posting = "https://apply.workable.com/fixture/j/123456/";
+  const h = fixture(t, posting + "apply/");
+  h.local["jobsApplicationRun:1"] = {
+    state: "started",
+    fromJobs: true,
+    id: "fixture",
+    host: new URL(posting).host,
+    job: JobsJobMatch.key(posting),
+  };
+  const result = posting + "apply/?success";
+  h.w.history.pushState({}, "", result);
+  h.page.tab.url = result;
+  await h.present("confirmed", { receiptSaved: false });
+  const pending = (await h.read()).status;
+  assert.equal(pending.phase, "receipt-recording");
+  assert.equal(pending.closeReason, "");
+  assert.equal(h.local["jobsApplicationRun:1"].state, "started");
+
+  await h.present("receipt-unsaved");
+  for (const replay of [false, true]) {
+    if (replay) delete h.storage["jobsPanel:1:status"];
+    const { status } = await h.read();
+    assert.equal(status.closeReason, "submitted");
+    assert.equal(status.applicationId, "fixture");
+    assert.match(status.text, /未确认保存/);
+  }
+});
+
 test("login retry requires a own-credential login, and disappears after another tab clears it", async (t) => {
   const h = fixture(t);
   let login = true,

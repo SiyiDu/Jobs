@@ -224,7 +224,7 @@ export function fillSupplement({
       }
       const record = book.entry(row);
       // The service can recover a confirmed answer for this question. A
-      // model's selected option cannot resolve an ambiguous Profile match.
+      // generated option or amount cannot resolve the ambiguous Profile match.
       if (
         record.salaryReview &&
         answer.source !== "saved" &&
@@ -238,19 +238,26 @@ export function fillSupplement({
           questionZh: answer.questionZh,
           optionsZh: answer.optionsZh,
           translation,
-          reason: wrongPeriod
-            ? "当前档案没有与这道题同周期的薪资，请确认适用的档位。"
-            : "当前档案的薪资与网页选项无法唯一对应，请确认适用的选项。",
+          reason:
+            previous.field.type === "number"
+              ? "这题只接受一个数字，请确认要填写的薪资金额。"
+              : wrongPeriod
+                ? "当前档案没有与这道题同周期的薪资，请确认适用的档位。"
+                : "当前档案的薪资与网页选项无法唯一对应，请确认适用的选项。",
         });
         continue;
       }
       if (answer.kind === "unknown") {
+        const knownAnswer =
+          previous.field.matchValue && !answer.interruptionReason;
         leave(row, answer.interruptionReason || "answer_unknown", {
-          source: undefined,
+          source: knownAnswer ? "known_answer_review" : undefined,
           questionZh: answer.questionZh,
           optionsZh: answer.optionsZh,
           translation,
-          reason: answer.reasonZh || answer.reason,
+          reason: knownAnswer
+            ? "档案答案已确定，暂未匹配到可确认的网页选项"
+            : answer.reasonZh || answer.reason,
         });
         continue;
       }

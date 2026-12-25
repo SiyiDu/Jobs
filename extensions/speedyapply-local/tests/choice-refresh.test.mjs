@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { legacySelectFixture } from "./helpers/legacy-select-fixtures.mjs";
 import { formSource } from "./helpers/fixture.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 const pageSource = await formSource(["control-config"], {
   start: ["initializeReviewPresenter", "initializeAiReview"],
 });
@@ -13,6 +14,70 @@ const localized = [
   "Fixtureville, 西班牙",
   "Fixtureville, 加利福尼亚美国",
 ];
+
+test("a query-only dropdown can discover the site's applicability option before answering it", async (t) => {
+  const label = "N/A (currently authorized to work in the United States)";
+  const f = legacySelectFixture("ashby", { options: [label] });
+  t.after(() => f.close());
+  const w = f.window,
+    root = f.input.closest("form"),
+    profile = { profileName: "Fixture" },
+    requests = [],
+    queries = [];
+  root.querySelector("label").textContent = "If applicable, choose a visa";
+  f.input.addEventListener("input", () => {
+    queries.push(f.input.value);
+    f.input.setAttribute("aria-expanded", "true");
+    f.doc.querySelector('[role="option"]').hidden = f.input.value !== "N/A";
+  });
+  f.input.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    f.doc.getElementById("location-options").hidden = true;
+    f.input.setAttribute("aria-expanded", "false");
+    f.input.value = "";
+  });
+  w.JobsControlConfig = { enabled: false, observe: true };
+  w.chrome = {
+    runtime: {
+      sendMessage: async (message) => {
+        if (message.type === "jobs:tab-profile")
+          return { data: { id: "fixture", profile } };
+        if (message.type !== "jobs:auto-answers") return { ok: true };
+        const [field] = message.fields;
+        requests.push({
+          type: field.type,
+          options: Array.from(field.options, (option) => option.label),
+        });
+        assert.equal(f.controls.value(f.input), "");
+        const value = field.options[0]?.value || "Not applicable";
+        return {
+          data: {
+            answers: [
+              confirmedAnswer(field, {
+                fieldId: field.fieldId,
+                kind: "answer",
+                value,
+                source: "ai",
+              }),
+            ],
+          },
+        };
+      },
+    },
+  };
+  w.eval(pageSource);
+
+  await withFixtureClock(w, () =>
+    w.JobsAutomatic.advance({ root, profile, action: "fill", fill: () => {} }),
+  );
+
+  assert.deepEqual(requests, [
+    { type: "search-choice", options: [] },
+    { type: "combobox", options: [label] },
+  ]);
+  assert.deepEqual(queries, ["Not applicable", "N/A", "N/A"]);
+  assert.equal(f.controls.value(f.input), label);
+});
 
 function fixture(
   t,

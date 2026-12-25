@@ -7,6 +7,7 @@ import { receiptMatches } from "../src/custom/receipt-sites.js";
 import { icimsCareerPosting } from "../src/custom/icims-entry.js";
 import { qualcommApplyMatch } from "../src/custom/eightfold-site.js";
 import { greenhouseCareerPostingHint } from "../src/custom/greenhouse-hosted-form.js";
+import { citadelPosting } from "../src/custom/citadel-site.js";
 import {
   ns2CareerHost,
   successFactorsPostingHint,
@@ -36,6 +37,7 @@ export function careerPostingHint(url) {
     icimsCareerPostingHint(url) ||
     !!siemensSoftwarePosting(url) ||
     greenhouseCareerPostingHint(url) ||
+    citadelPosting.test(url) ||
     successFactorsPostingHint(url)
   );
 }

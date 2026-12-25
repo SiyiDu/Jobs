@@ -12,8 +12,12 @@ import {
   receiptJobUrl,
   receiptPosting,
   sameReceiptPosting,
+  workableApplicationJobUrl,
 } from "../src/custom/receipt-sites.js";
-import { receiptContext } from "../src/custom/receipt-context.js";
+import {
+  receiptContext,
+  savedReceiptJob,
+} from "../src/custom/receipt-context.js";
 import {
   confirmSubmitAttempt,
   readSubmitAttempt,
@@ -59,8 +63,20 @@ export async function recordSubmittedNotice(message, sender) {
         message.candidateRow ||
         message.workdayCompletion
       : !submitAttemptMatchesPage(attempt, message.url)
-  )
+  ) {
+    const restored =
+      !decision &&
+      (await savedReceiptJob(
+        sender.tab.id,
+        message.url,
+        sender.documentId,
+      ).catch(() => null));
+    if (restored) {
+      JobsPrivateSession.assertCurrent(epoch);
+      return { ok: true, state: "confirmed", jobUrl: restored };
+    }
     return { ok: true, state: "unattributed" };
+  }
   const workdayCompletion = message.workdayCompletion === true;
   // sender.url can still name the pre-navigation URL after pushState. Read
   // this exact document again before attributing its current receipt URL.
@@ -123,22 +139,39 @@ export async function recordSubmittedNotice(message, sender) {
   const jobUrl = paylocityReceiptJobUrl(live.url) || attempt.jobUrl;
   const routed = publicSuccessRoute(live.url) ? { jobUrl } : {};
   if (attempt.confirmed) return { ok: true, state: "confirmed", ...routed };
-  const saved = await JobsSync.record(
-    { status: "applied", jobLink: jobUrl, jobTitle: "" },
-    {
-      url: live.url,
-      tabId: sender.tab.id,
-      proof: "ats_confirmation",
-      ...(decision ? { decisionPage: live, decisionAttempt: attempt } : {}),
-      ...(attempt.id ? { eventId: attempt.id + "-receipt" } : {}),
-    },
-  );
-  if (saved === false) throw Error("Receipt not saved");
+  let saved;
+  try {
+    saved = await JobsSync.record(
+      { status: "applied", jobLink: jobUrl, jobTitle: "" },
+      {
+        url: live.url,
+        tabId: sender.tab.id,
+        proof: "ats_confirmation",
+        ...(decision ? { decisionPage: live, decisionAttempt: attempt } : {}),
+        ...(attempt.id ? { eventId: attempt.id + "-receipt" } : {}),
+      },
+    );
+  } catch {
+    saved = false;
+  }
+  if (saved === false) {
+    JobsPrivateSession.assertCurrent(epoch);
+    if (decision) throw Error("Receipt not saved");
+    if (!sameSubmitAttempt(await readSubmitAttempt(sender.tab.id), attempt))
+      return { ok: true, state: "unattributed" };
+    return { ok: true, state: "unsaved", ...routed };
+  }
   const retained = await confirmSubmitAttempt(
     sender.tab.id,
     attempt,
     decision ? sender.documentId : undefined,
-  );
+  ).catch(async (error) => {
+    // The outbox already has the receipt. A failed tab-cache update must
+    // not drop that acknowledgement, or attach it to a replacement attempt.
+    if (decision) throw error;
+    JobsPrivateSession.assertCurrent(epoch);
+    return sameSubmitAttempt(await readSubmitAttempt(sender.tab.id), attempt);
+  });
   return {
     ok: true,
     state: retained ? "pending" : "unattributed",
@@ -183,8 +216,8 @@ export async function recordAppliedStatus(
     return live;
   }
   await verify();
-  // A Jobs tab can exit once the verified receipt is durable. The event
-  // endpoint deduplicates already-confirmed applications transactionally.
+  // Skip the remote lookup on the automatic close path. The event endpoint
+  // deduplicates already-confirmed applications transactionally.
   let confirmed = false;
   if (!queueOnly) {
     const resolved = await JobsRequests.resolveJob(url);
@@ -196,13 +229,14 @@ export async function recordAppliedStatus(
   const observed = await verify();
   if (confirmed) return { ok: true, state: "confirmed" };
   const freshAshby = ashby && !observed.previouslyApplied;
-  const bamboohr = bamboohrPostingUrl(message.url);
-  const bound = bamboohr
+  const postingProfile =
+    bamboohrPostingUrl(message.url) || workableApplicationJobUrl(message.url);
+  const bound = postingProfile
     ? await JobsTabProfiles.selectedForPosting(sender.tab.id, url)
     : freshAshby && observed.fromApplicationForm
       ? await JobsTabProfiles.ensure(sender, false)
       : null;
-  const live = freshAshby || bamboohr ? await verify() : observed;
+  const live = freshAshby || postingProfile ? await verify() : observed;
   // Observation time is not a reconstructed submission date. Preserve existing
   // title/Profile metadata and use the same durable receipt queue as submissions.
   const saved = await JobsSync.record(

@@ -25,6 +25,8 @@ def test_disclosure_meanings_are_cached_by_field_and_option_order(tmp_path, two_
         item('f', 'Are you a public official or do you need sponsorship?', 'Yes', 'No'),
         item('g', 'Tell us more', 'Yes', 'No'),
         item('h', 'Have you ever entered into a non-disclosure, non-solicit, or non-compete agreement?', 'Yes', 'No'),
+        dict(item('i', 'Are you aware of any non-competes or agreements that would affect employment?', 'No', 'Yes'),
+             section='Conflicts of Interest'),
     ]
     calls = []
 
@@ -40,13 +42,14 @@ def test_disclosure_meanings_are_cached_by_field_and_option_order(tmp_path, two_
                 if fid in 'bd': confidence = .63
                 choice = {'e': 'employer_history', 'g': 'other'}.get(fid, 'special_disclosure')
             elif 'Judge: Which subject' in text:
-                choice = {'c':'obligations', 'f':'other', 'h':'obligations'}.get(fid, 'conflicts')
+                choice = {'c':'obligations', 'f':'other', 'h':'obligations', 'i':'obligations'}.get(fid, 'conflicts')
                 if fid == 'h':
                     assert any(c['value'] == 'obligations' and 'non-compete' in c['description']
                                for c in q['choices'])
             elif fid == 'e':
                 choice = '5' if 'BEGINS' in text else '6' if 'ENDS' in text else '0'
             else:
+                assert fid != 'i', 'plain affirmative awareness does not need a second polarity judgment'
                 choice = '0' if 'Options: No | Yes' in text and fid == 'a' else '1'
                 if fid == 'd': confidence = .6
             result.append(dict(type='choice', name=q['name'], choice=choice, confidence=confidence))
@@ -60,6 +63,7 @@ def test_disclosure_meanings_are_cached_by_field_and_option_order(tmp_path, two_
         assert got['c']['factChoice'] == {'declaration':'obligations','label':'No restrictions'}
         assert got['e']['factChoice'] == {'employer':'Example Systems','label':'Yes'}
         assert got['h']['factChoice'] == {'declaration':'obligations','label':'No'}
+        assert got['i']['factChoice'] == {'declaration':'obligations','label':'No'}
         for key in 'dfg': assert 'factChoice' not in got[key]
         assert tree.known_active(store, fields) == got
         assert tree.recognize_active(store, fields, client) == got
@@ -75,3 +79,6 @@ def test_no_guess_for_text_ambiguous_or_truncated_options():
     for labels in [[], ['One'], ['A','A'], ['','No'], list(map(str, range(41)))]:
         assert not tree._fact_questions(item('x','Question',*labels), 'special_disclosure')
     assert not tree._fact_questions(item('x','Question','Yes','No'), 'legal_detail')
+
+    reverse = item('x', 'Are you aware of any fact proving you have no employment restrictions?', 'Yes', 'No')
+    assert tree._fact_questions(reverse, 'special_disclosure')['option'][0]

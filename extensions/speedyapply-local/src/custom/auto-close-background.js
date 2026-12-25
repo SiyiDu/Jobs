@@ -78,8 +78,8 @@ async function current(message, sender, postingUrl) {
 // persisted run and both documents, including after a worker restart.
 const closing = new Map();
 
-// Submitted outcomes are published for closing only after local persistence
-// or a previously confirmed record. Availability can also be published while
+// A terminal site receipt can close after its local write settles, even
+// when sync failed. Availability can also be published while
 // its observation is still in flight, so require the local event there.
 export async function handleAutoClose(message, sender) {
   if (

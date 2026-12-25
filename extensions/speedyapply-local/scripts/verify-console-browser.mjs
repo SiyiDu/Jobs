@@ -127,9 +127,14 @@ async function verifyConsole({ page, stage, output, errors }) {
       listeners.forEach((fn) =>
         fn({ type: "jobs:panel-changed", tabId }, { id: "fixture" }),
       );
+    const changes = new Set();
     const fixture = {
       commands: [],
       reads: [],
+      enableSwitch() {
+        const newValue = { autofillSettings: { autoSwitchQuickPage: true } };
+        changes.forEach((fn) => fn({ settings: { newValue } }, "local"));
+      },
       emptyChoices() {
         rows[1].review.data.items = [
           item("empty", "需要加载的选项", editor("options", "")),
@@ -235,6 +240,13 @@ async function verifyConsole({ page, stage, output, errors }) {
     };
     globalThis.fixture = fixture;
     const chrome = {
+      storage: {
+        local: { get: async () => ({}) },
+        onChanged: {
+          addListener: (fn) => changes.add(fn),
+          removeListener: (fn) => changes.delete(fn),
+        },
+      },
       tabs: {
         onRemoved: {
           addListener: (fn) => removedListeners.add(fn),
@@ -313,6 +325,21 @@ async function verifyConsole({ page, stage, output, errors }) {
                 phase: "page-complete",
                 text: "请检查后点下一步或提交",
               };
+              if (message.payload.switchId)
+                listeners.forEach((fn) =>
+                  fn(
+                    {
+                      type: "jobs:review-advanced",
+                      id: message.id,
+                      switchId: message.payload.switchId,
+                    },
+                    {
+                      id: "fixture",
+                      tab: { id: row.tabId },
+                      documentId: message.documentId,
+                    },
+                  ),
+                );
             }
             notify(row.tabId);
             return { ok: true };
@@ -344,6 +371,7 @@ async function verifyConsole({ page, stage, output, errors }) {
     page.locator(".console-card-title").filter({ hasText: title });
   const noOverflow = () =>
     page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  await page.getByRole("button", { name: /AI 接管中/ }).click();
   await selectPage("Developer Tools Engineer");
   await page
     .getByRole("button", { name: "Developer tools", exact: true })
@@ -423,6 +451,9 @@ async function verifyConsole({ page, stage, output, errors }) {
     "narrow viewport has no horizontal overflow",
   );
   await page.getByRole("button", { name: "确认这些答案", exact: true }).click();
+  await page.locator(".console-notice").filter({ hasText: "已确认" }).waitFor();
+  await cardTitle("Software Engineer Intern").waitFor();
+  await selectPage("Developer Tools Engineer");
   await page
     .locator(".console-card-title")
     .filter({ hasText: "Developer Tools Engineer" })
@@ -560,7 +591,7 @@ async function verifyConsole({ page, stage, output, errors }) {
   await page.keyboard.press("Enter");
   await page
     .locator(".console-notice")
-    .filter({ hasText: "提交只能用鼠标点击" })
+    .filter({ hasText: "手动提交请点击「确认并提交」" })
     .waitFor();
   const submit = page.getByRole("button", { name: "确认并提交", exact: true });
   await submit.focus();
@@ -602,6 +633,7 @@ async function verifyConsole({ page, stage, output, errors }) {
     animations: "disabled",
   });
   assert(await noOverflow(), "narrow submit page has no horizontal overflow");
+  await page.evaluate(() => fixture.enableSwitch());
   await submit.click();
   await page
     .locator(".console-notice")
@@ -609,7 +641,10 @@ async function verifyConsole({ page, stage, output, errors }) {
     .waitFor();
   const sent = await confirms();
   assert.equal(sent.length, confirmed + 1);
-  assert.deepEqual(sent.at(-1).payload, { action: "submit", keyboard: false });
+  const { switchId, ...step } = sent.at(-1).payload;
+  assert.deepEqual(step, { action: "submit", keyboard: false });
+  assert.ok(switchId);
+  await cardTitle("Software Engineer Intern").waitFor();
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

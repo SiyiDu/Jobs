@@ -703,3 +703,43 @@ test("a standard résumé label works across platforms and a chooser change canc
   await run();
   assert.equal(input.files[0].name, "cv.pdf");
 });
+
+test("Workday direct method chooser continues only into the current requisition", async (t) => {
+  const base = entries[0][1];
+  const { w, doc } = await adapterPage(t, {
+    url: base + "/apply?source=Eightfold",
+    html:
+      '<a data-automation-id="applyManually" href="' +
+      base +
+      '/apply/applyManually">Apply Manually</a>',
+  });
+  const route = w.jobsAdapterRoutes.find((row) => row.id === "workday");
+  const stage = w.jobsEntryStage(route.entry);
+  assert.equal(stage, route.entry.continuation);
+  const link = doc.querySelector("a");
+  const events = [];
+  w.chrome.runtime.sendMessage = (message) => {
+    events.push(message.action);
+    return { data: { ok: true } };
+  };
+  link.onclick = (event) => {
+    event.preventDefault();
+    events.push("manual");
+    link.remove();
+  };
+  link.href = link.href.replace("_R1", "_R2");
+  assert.equal(w.jobsStepControl(stage.steps[0]), null);
+  link.href = base + "/apply/applyManually";
+  const login = doc.createElement("button");
+  login.dataset.automationId = "signInSubmitButton";
+  doc.body.append(login);
+  assert.equal(w.jobsEntryStage(route.entry), null);
+  login.remove();
+  await w.jobsRunAdapter(route, {
+    entering: true,
+    autofillSettings: { autoClickNextPage: true },
+    setMessage: () => {},
+  });
+  assert.deepEqual(events, ["continue-entry", "manual"]);
+  assert.equal(w.jobsEntryStage(route.entry), null);
+});

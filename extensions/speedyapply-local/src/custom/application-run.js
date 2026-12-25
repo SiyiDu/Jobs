@@ -1,4 +1,4 @@
-import { launchPosting } from "./availability-context.js";
+import { eightfoldPostingHint, launchPosting } from "./availability-context.js";
 import {
   avatureFolderPage,
   avaturePage,
@@ -363,6 +363,17 @@ function launchKey(record) {
   return normalizedRunJob(record) || JobsJobMatch.key(record.launchUrl);
 }
 
+function eightfoldDestination(host, company, page) {
+  const tenant = host.match(/^(?:jobs|careers)\.([a-z0-9-]+)\.[a-z]+$/)?.[1];
+  return (
+    tenant &&
+    company === "workday:" + tenant &&
+    page.protocol === "https:" &&
+    page.searchParams.get("source")?.toLowerCase() === "eightfold" &&
+    /\/apply\/?$/i.test(page.pathname)
+  );
+}
+
 function verifiedTransition(record, url, keys) {
   const previous = record.fromJobs && launchKey(record);
   const current = JobsJobMatch.key(url);
@@ -441,6 +452,13 @@ export async function applicationRun(
   measureEntry = false,
   retryPosting = false,
 ) {
+  // An identity provider is a temporary stop, never a posting. Keep the
+  // existing tab record private and recheck the actual destination on return.
+  if (
+    URL.canParse(url) &&
+    new URL(url).origin === "https://accounts.google.com"
+  )
+    return { state: "", fromJobs: false, entered: false };
   await opening.get(tabId);
   const read = (keys = undefined) =>
     serialize("applications", () =>
@@ -512,6 +530,27 @@ async function changeApplication(
     }
   }
   restorePostingClaim(stored);
+  // The board and Workday use unrelated ID namespaces. Only a recent
+  // claimed Apply, returning from the branded board to its matching tenant,
+  // may carry this tab's run. This never creates a server posting alias.
+  if (
+    action === "read" &&
+    stored?.fromJobs &&
+    stored.state === "started" &&
+    stored.entry &&
+    stored.entry.id === stored.id &&
+    Date.now() >= stored.entry.at &&
+    Date.now() - stored.entry.at < 10000 &&
+    eightfoldPostingHint.test(stored.launchUrl || "") &&
+    stored.entered === JobsJobMatch.key(stored.launchUrl) &&
+    current.job &&
+    eightfoldDestination(stored.host, current.company, new URL(url))
+  ) {
+    // tabs.onUpdated precedes the content script's authenticated top-frame read.
+    if (!referrer) return { state: "", fromJobs: false, entered: false };
+    if (referrer.origin === "https://" + stored.host)
+      Object.assign(stored, current);
+  }
   const transition = accountTransition(stored, url, current);
   if (transition) {
     const hostedLogin =
@@ -625,6 +664,9 @@ async function changeApplication(
       ? companyApplication(tabId, record.queueScope, "claim", {
           paused: record.state === "paused",
           application: record.id,
+          posting: record.queueScope.startsWith("workday:")
+            ? record.job
+            : undefined,
           resume,
         })
       : { state: record.state === "paused" ? "paused" : "queued" };
@@ -673,7 +715,9 @@ async function changeApplication(
         ...record,
         [claim]: job,
         ...(attempt ? { postingAttempt: attempt } : {}),
-        ...(measureEntry && action === "enter" && current.job
+        ...(measureEntry &&
+        action === "enter" &&
+        (current.job || eightfoldPostingHint.test(url))
           ? { entry: { id: record.id, at: Date.now() } }
           : {}),
         ...(action === "enter" && entryTarget

@@ -588,7 +588,7 @@ async function dayforceRunApplication({
         JobsFormPipeline.bind([
           consentField(
             "acknowledged",
-            `//input[@type='checkbox' and @test-id='user-acknowledged-checkbox']`,
+            JobsPlatformConfig.structure.dayforce.acknowledgement,
           ),
         ]),
       ),

@@ -18,7 +18,13 @@ import {
   avatureWizardField,
 } from "./platform-structure.js";
 import { awaitUpload } from "./upload-completion.js";
-import { ripplingFieldLabel } from "./rippling-fields.js";
+import { citadelFieldFeatures } from "./citadel-fields.js";
+import { citadelPosting } from "./citadel-site.js";
+import {
+  ripplingFieldLabel,
+  ripplingFieldRequired,
+  ripplingRadioDescription,
+} from "./rippling-fields.js";
 import { oracleHost, oracleTimelineReady } from "./oracle-site.js";
 import {
   greenhouseHostedFeatures,
@@ -177,6 +183,19 @@ function dayforceQuestion(node, label) {
   return label.startsWith(prefix) ? label : prefix + label;
 }
 const dayforce = {
+  // Dayforce gates Submit on this checkbox without marking it as required.
+  required: (node) => node.matches(structure.dayforce.acknowledgement),
+  showRelatedDescription: true,
+  relatedDescription(node) {
+    if (!node.matches(structure.dayforce.acknowledgement)) return;
+    const declaration = node.closest("form")?.previousElementSibling;
+    // The declaration is a sibling of the form in the final step.
+    if (
+      declaration?.matches("h2 + .ant-typography") &&
+      declaration.closest('[test-id="application-step-submit"]')
+    )
+      return declaration;
+  },
   // Saving Candidate Info collapses its editors into read-only summaries.
   completedSummary(root, visible) {
     const shown = (scope, selector) =>
@@ -1088,6 +1107,9 @@ const entries = /** @type {Array<[string,RegExp,object]>} */ ([
     /^ats\.rippling\.com$/,
     {
       label: ripplingFieldLabel,
+      required: ripplingFieldRequired,
+      relatedDescription: ripplingRadioDescription,
+      showRelatedDescription: true,
       phoneInput: "input[data-input='phone_number']",
       fallbackLabel: (node) =>
         node.matches("input[data-input='current_company']")
@@ -1185,12 +1207,19 @@ const entries = /** @type {Array<[string,RegExp,object]>} */ ([
           if (label) return ctx.textOnly(label);
         }
       },
-      textDate: {
-        selector:
-          'input[placeholder="MM/YYYY" i],input[name="start_date"],input[name="end_date"]',
-        type: "month",
-        format: "MM/YYYY",
-      },
+      textDate: [
+        {
+          selector:
+            '.react-datepicker__input-container input[inputmode="tel"][placeholder="MM/DD/YYYY" i]',
+          format: "MM/DD/YYYY",
+        },
+        {
+          selector:
+            'input[placeholder="MM/YYYY" i],input[name="start_date"],input[name="end_date"]',
+          type: "month",
+          format: "MM/YYYY",
+        },
+      ],
     },
   ],
   ["lever", /^jobs(?:\.[a-z]+)?\.lever\.co$/, lever],
@@ -1199,6 +1228,7 @@ const entries = /** @type {Array<[string,RegExp,object]>} */ ([
   Object.freeze({ id, host, features: Object.freeze({ id, ...features }) }),
 );
 const generic = Object.freeze({ id: "generic" });
+const citadel = Object.freeze({ id: "citadel", ...citadelFieldFeatures });
 const epicGreenhouse = Object.freeze({
   id: "greenhouse",
   ...greenhouse,
@@ -1374,6 +1404,7 @@ const oracle = Object.freeze({
 });
 /** @returns {Readonly<{id: string} & Record<string, any>>} */
 function detect(doc) {
+  if (citadelPosting.test(doc?.URL)) return citadel;
   if (doc?.querySelector(avatureWizardField)) return avature;
   if (ixlCareerPage(doc?.URL, true) && doc.querySelector(ixlForm))
     return ixlGreenhouse;

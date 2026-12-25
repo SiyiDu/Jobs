@@ -1,7 +1,8 @@
 import { visibleInTree as visible } from "./control-visibility.js";
 import { text, normalizedText as normalize } from "./field-context.js";
 import { dismissOptionPopup } from "./option-popup.js";
-import { createOptionCache, optionLabels } from "./option-catalog.js";
+import { createOptionCache } from "./option-catalog.js";
+import { nativeValidationError } from "./completion-issues.js";
 import { JobsPageActions } from "./page-actions.js";
 import { waitWhileCurrent } from "./dom-wait.js";
 import { writeText } from "./control-writes.js";
@@ -15,6 +16,30 @@ import { teslaPrefixPhone } from "./tesla-fields.js";
 const prompt =
   /^(?:[-—–\s]*(?:select|choose|please (?:select|choose)|select (?:one|an option)|choose (?:one|an option)|none selected)[\s.…:]*[-—–\s]*)?$/i;
 const pending = new WeakMap();
+const workableSelect =
+  'form[data-ui="application-form"] [data-input-type="select"][data-ui]';
+function workableBacking(node) {
+  if (!node.matches('input[role="combobox"][readonly]')) return null;
+  const widget = node.closest(workableSelect);
+  if (!widget) return null;
+  return [...widget.querySelectorAll('input[name][aria-hidden="true"]')].find(
+    (input) => input.getAttribute("name") === widget.getAttribute("data-ui"),
+  );
+}
+const workableInvalid = (backing) =>
+  backing.closest(workableSelect).getAttribute("data-error") === "true" ||
+  nativeValidationError(backing, true);
+
+function optionLabel(option) {
+  // Workable adds an SVG checkmark with fallback text to the selected option.
+  if (!option.closest(workableSelect)) return text(option.textContent);
+  const copy = option.cloneNode(true);
+  copy
+    .querySelectorAll('svg,[aria-hidden="true"]')
+    .forEach((node) => node.remove());
+  return text(copy.textContent);
+}
+const optionLabels = (nodes) => (nodes || []).map(optionLabel);
 function isControl(node) {
   if (
     !node?.matches ||
@@ -117,9 +142,23 @@ function question(node, phone = prefixPhone(node)) {
       input?.getAttribute("placeholder"),
   );
 }
-function value(node) {
+function value(node, backing = workableBacking(node)) {
   const input = textbox(node);
-  if (input) return text(input.value);
+  if (input) {
+    const caption = text(input.value);
+    if (!backing) return caption;
+    // Workable displays the caption in a readonly input and submits an option ID.
+    const attempt = pending.get(node);
+    if (
+      !backing.value ||
+      workableInvalid(backing) ||
+      (attempt &&
+        normalize(caption) === normalize(attempt.answer) &&
+        backing.value !== attempt.optionValue)
+    )
+      return "";
+    return caption;
+  }
   const copy = node.cloneNode(true);
   copy
     .querySelectorAll('[role="listbox"],svg,[aria-hidden="true"]')
@@ -136,17 +175,31 @@ function describe(node) {
   if (!isControl(node)) return null;
   const input = textbox(node),
     menu = linked(node),
+    backing = workableBacking(node),
     phone = prefixPhone(node),
     label = question(node, phone),
-    current = expanded(node) ? "" : value(node);
+    current = expanded(node) ? "" : value(node, backing);
+  // The popup's filter is a sibling of the listbox, not its own answer field.
+  const filter =
+    backing &&
+    menu?.parentElement?.querySelector(
+      ':scope > [data-role="search"] input[type="search"]',
+    );
   const attempt = pending.get(node);
-  if (attempt && current && normalize(current) === normalize(attempt.answer))
+  if (
+    attempt &&
+    current &&
+    normalize(current) === normalize(attempt.answer) &&
+    (!backing || backing.value === attempt.optionValue)
+  )
     pending.delete(node);
   const group = [
     ...new Set(
       [
         node,
         input,
+        backing,
+        filter,
         menu,
         ...(menu?.querySelectorAll('[role="option"]') || []),
       ].filter(Boolean),
@@ -173,10 +226,13 @@ function describe(node) {
     requiredKnown:
       required ||
       !!phone ||
+      !!backing ||
       group.some((item) => item.hasAttribute("aria-required")) ||
       /\boptional\b/i.test(label),
     disabled,
-    invalid: group.some((item) => item.getAttribute("aria-invalid") === "true"),
+    invalid:
+      (!!backing && workableInvalid(backing)) ||
+      group.some((item) => item.getAttribute("aria-invalid") === "true"),
     supported: !!label && !disabled && !multiple(node),
     options: cachedOptions(node),
     commitState: pending.get(node)
@@ -243,7 +299,7 @@ const optionNodes = (menu) =>
     (option) =>
       visible(option) &&
       option.getAttribute("aria-disabled") !== "true" &&
-      text(option.textContent),
+      optionLabel(option),
   );
 // An autocomplete list can expose only the first page before a search.
 async function candidates(node, query, life, before, pick) {
@@ -391,7 +447,7 @@ async function chooseFrom(
     if (!life.current()) return null;
     rememberOptions(node, optionLabels(found));
     const matches = label
-      ? found.filter((option) => text(option.textContent) === label)
+      ? found.filter((option) => optionLabel(option) === label)
       : [];
     // Some text fields offer address completions but also accept the typed
     // street. A lookup alias is never a substitute for the requested value.
@@ -422,11 +478,20 @@ async function chooseFrom(
       if (life.current()) await close(node, typed && query, life.current);
       return null;
     }
-    const expected = text(matches[0].textContent);
+    const expected = optionLabel(matches[0]);
+    const optionValue = matches[0].getAttribute("value");
+    const needsBacking = !!workableBacking(node);
     life.perform(() => mouse(matches[0]));
     // An address search keeps only the suggestion's first segment (the
     // street) in its textbox and fills the rest into other fields.
     const kept = () => {
+      const backing = needsBacking ? workableBacking(node) : null;
+      if (needsBacking)
+        return (
+          !!optionValue &&
+          backing?.value === optionValue &&
+          normalize(value(node, backing)) === normalize(expected)
+        );
       const current = normalize(value(node)),
         label = normalize(expected);
       return (
@@ -443,7 +508,7 @@ async function chooseFrom(
       pending.delete(node);
       return node;
     }
-    pending.set(node, { answer: expected });
+    pending.set(node, { answer: expected, optionValue });
     return null;
   } finally {
     life.close();

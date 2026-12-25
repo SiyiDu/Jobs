@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createConsoleController } from "../src/custom/console-controller.js";
+import { createPanelController } from "../src/custom/panel-controller.js";
+import { event } from "./helpers/panel-worker.mjs";
 
 const reviewRow = (tabId, items, extra = {}) => ({
   tabId,
@@ -21,6 +23,83 @@ const statusRow = (tabId, phase) => ({
   status: { id: "s" + tabId, text: phase, phase, canFill: true },
   review: null,
   reviewPending: false,
+});
+
+test("only the initiating surface follows validated answers in quick order, until the person moves", async (t) => {
+  const current = reviewRow(1, [{}]);
+  const rows = [current, reviewRow(2, [{}]), statusRow(3, "ready-submit")];
+  const api = fakeApi((message) => {
+    if (message.type === "jobs:panel-read") return current;
+    if (message.type === "jobs:console-read") return { data: { tabs: rows } };
+    return { ok: true };
+  });
+  api.storage = { local: { get: async () => ({}) }, onChanged: event() };
+  api.tabs.query = async () => [{ id: 1, windowId: 1 }];
+  api.tabs.onActivated = event();
+  const opened = [];
+  let view;
+  const panel = createPanelController(
+    api,
+    (next) => (view = next),
+    (row) => opened.push(["panel", row.tabId]),
+  );
+  const desk = createConsoleController(
+    api,
+    () => {},
+    (row) => opened.push(["desk", row.tabId]),
+  );
+  t.after(() => {
+    desk.dispose();
+    panel.dispose();
+  });
+  await Promise.all([panel.start(), desk.start()]);
+  const answer = () =>
+    view.act("answer", "0", {
+      version: 1,
+      value: "No",
+      continueAction: "next",
+    });
+  const complete = (switchId) =>
+    api.listeners.message.forEach((fn) =>
+      fn(
+        { type: "jobs:review-advanced", id: "r1", switchId },
+        { id: "jobs", tab: { id: 1 }, documentId: "d1" },
+      ),
+    );
+  await answer();
+  assert.equal(api.sent.at(-1).payload.switchId, undefined);
+  api.storage.onChanged.emit(
+    {
+      settings: {
+        newValue: { autofillSettings: { autoSwitchQuickPage: true } },
+      },
+    },
+    "local",
+  );
+  await answer();
+  const first = api.sent.at(-1).payload.switchId;
+  assert.ok(first);
+  assert.deepEqual(opened, [], "writing the answer alone never switches");
+  complete(first);
+  complete(first);
+  await new Promise(setImmediate);
+  assert.deepEqual(opened, [["panel", 3]]);
+  await desk.act(current, "confirm", undefined, { action: "next" });
+  complete(api.sent.at(-1).payload.switchId);
+  await new Promise(setImmediate);
+  assert.deepEqual(opened, [
+    ["panel", 3],
+    ["desk", 3],
+  ]);
+  await answer();
+  complete(api.sent.at(-1).payload.switchId);
+  api.tabs.onActivated.emit({ tabId: 2, windowId: 1 });
+  await new Promise(setImmediate);
+  assert.equal(
+    opened.length,
+    2,
+    "manual navigation wins while the queue is loading",
+  );
 });
 
 test("duplicate answer gestures send once and transport errors remain visible", async () => {

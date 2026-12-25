@@ -933,7 +933,13 @@ function classify(
   // Repeated captions/options are already part of the question; additional
   // instructions must not inherit the simpler question's answer. The
   // judged type has read the description already.
-  const label = questionText(question).replace(/[\s*✱?:.]+$/g, "");
+  const label = questionText(question)
+    .replace(/[\s*✱?:.]+$/g, "")
+    .replace(/^what is your (?=highest education$)/, "")
+    .replace(
+      /^(?:please )?(?:provide|select) your (?:current )?(?=veteran status$)/,
+      "",
+    );
   if (hasAdditionalDescription(question, context)) return null;
   const rule =
     AnswerVocabulary.localFields[label] ||

@@ -260,7 +260,7 @@ async function verifyPanel({ page, stage, output, errors }) {
         .getByRole("menuitem", { name: "页面流程" })
         .locator('[data-slot="description"]')
         .textContent(),
-      "自动开始开 · 自动下一页关 · 开放题免审关 · 自动提交关 · 自动关闭开",
+      "自动开始开 · 自动下一页关 · 开放题免审关 · 自动提交关 · 自动关闭开 · 答完切页关",
     );
     await page.waitForFunction(
       () => !document.querySelector(".popup-menu[data-entering]"),

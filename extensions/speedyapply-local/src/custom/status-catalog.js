@@ -136,6 +136,8 @@ const phases = {
   "mail-query-error": ["attention", "Gmail 查询失败，手动检查邮箱"],
   "mail-timeout": ["attention", "未匹配到本次验证邮件，检查邮箱或重新发送"],
   "mail-manual": ["attention", "无法确定对应邮件，手动验证"],
+  "mail-wait-binding": ["working", "正在等待本页投递资料"],
+  "mail-binding": ["attention", "无法确认本页的投递邮箱，手动验证"],
   "mail-account": ["attention", "投递邮箱与 Gmail 不匹配，手动验证"],
   "mail-error": ["attention", "自动验证未完成，在原页检查"],
   "mail-auth": ["attention", "在「邮箱验证」重新连接 Gmail，或手动验证"],
@@ -149,15 +151,16 @@ const phases = {
   // The file was sent and the page has not shown it as attached.
   "resume-save-unconfirmed": ["attention", "网页还没显示简历，看是否已上传"],
   "resume-upload-failed": ["error", "简历上传失败，在网页手动上传"],
+  "receipt-recording": ["working", "正在保存投递回执"],
   confirmed: ["submitted", "投递成功"],
   "previously-confirmed": ["submitted", "之前已投递成功"],
-  "receipt-unsaved": ["submitted", "投递成功，记录稍后同步"],
+  "receipt-unsaved": ["submitted", "投递成功，Jobs 未确认保存回执"],
   "already-applied": ["submitted", "网站显示已申请过"],
   "applied-record-closed": ["submitted", "网站显示已申请过"],
   "applied-unmatched": ["submitted", "网站显示已申请过"],
   "applied-synced": ["submitted", "网站显示已申请过"],
   "applied-recorded": ["submitted", "网站显示已申请过"],
-  "applied-sync-failed": ["submitted", "网站显示已申请过，记录稍后同步"],
+  "applied-sync-failed": ["submitted", "网站显示已申请过，Jobs 未确认保存回执"],
 };
 // Why a page stopped, where the reporter knows it: a closed list per phase.
 // The sentence replaces the phase's general one; an unlisted reason keeps it.
@@ -304,11 +307,22 @@ export function availabilityView(state = "") {
   return { message: phases["job-unavailable"][1], canRestore: false };
 }
 
+// A site observation stops filling immediately. Its first publication is
+// provisional until the worker acknowledges it or reports a delivery failure.
+export function receiptSettled(phase, saved) {
+  return (
+    saved === true ||
+    [
+      "receipt-unsaved",
+      "applied-sync-failed",
+      "applied-record-closed",
+      "applied-unmatched",
+    ].includes(phase)
+  );
+}
+
 export function autoCloseReason(phase, availabilityState) {
   if (phase === "job-unavailable")
     return savedUnavailable(availabilityState) ? "unavailable" : "";
-  return statusGroup(phase) === "submitted" &&
-    !["receipt-unsaved", "applied-sync-failed"].includes(phase)
-    ? "submitted"
-    : "";
+  return statusGroup(phase) === "submitted" ? "submitted" : "";
 }

@@ -6,10 +6,12 @@ import { JobsPlatformConfig } from "./platform-config.js";
 // Some calendars keep type=text. The platform declares the widget and its
 // numeric display format; question wording never changes an input's type.
 function config(node) {
+  if (node.type !== "text") return null;
   const declared = JobsPlatformConfig.detect(node.ownerDocument).textDate;
-  return declared && node.type === "text" && node.matches(declared.selector)
-    ? declared
-    : null;
+  const formats = Array.isArray(declared) ? declared : [declared];
+  return (
+    formats.find((format) => format && node.matches(format.selector)) ?? null
+  );
 }
 function value(node) {
   if (config(node)?.type === "month")

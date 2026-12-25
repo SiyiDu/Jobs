@@ -499,11 +499,20 @@ export function bamboohrPostingUrl(value) {
     : "";
 }
 
+export function workableApplicationJobUrl(value) {
+  const url = parsed(value);
+  const match =
+    url?.origin === "https://apply.workable.com" &&
+    url.pathname.match(/^(\/[^/]+\/j\/[^/]+)\/apply\/?$/);
+  return match ? url.origin + match[1] + "/" : "";
+}
+
 // Receipt-only support does not start an autofill adapter or read a Profile.
 // Keep posting attribution separate from whether the page shows acceptance.
 export function receiptJobUrl(value) {
   const routed =
     bamboohrPostingUrl(value) ||
+    workableApplicationJobUrl(value) ||
     breezyReceiptJobUrl(value) ||
     icimsReceiptJobUrl(value) ||
     pinpointReceiptJobUrl(value) ||

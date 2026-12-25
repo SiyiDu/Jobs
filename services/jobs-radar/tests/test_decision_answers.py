@@ -77,6 +77,25 @@ def test_uncertain_choices_are_left_for_the_person_with_a_hint(tmp_path):
     assert not any(r.get('interruptionReason') for r in rows.values())
 
 
+def test_tentative_fixed_option_gets_a_semantic_match_without_reanswering(tmp_path):
+    a, p = setup(tmp_path)
+    fact = 'I do not have a disability and have not had one in the past.'
+    options = [dict(value='y', label='I have or have had a disability'),
+               dict(value='n', label='I have never had a disability')]
+    fields = [field('known', question='Disability Status', matchValue=fact, options=options),
+              field('missing', question='Availability', matchValue='I can start on June 1.')]
+    provider = Provider({'known': {'choice': 'c1', 'confidence': 0.88},
+                         'missing': {'choice': 'unknown', 'confidence': 0.95}},
+                        [answer('known', value='n')])
+    rows = run(a, p, provider, fields)['answers']
+    assert [(r['kind'], r['value']) for r in rows] == [('answer', 'n'), ('unknown', None)]
+    decision, matcher = provider.calls
+    assert decision[0] == 'decisions' and matcher[0] == 'model'
+    request = json.loads(matcher[1]['input'])
+    assert request['fields'][0]['matchValue'] == fact and len(request['fields']) == 1
+    assert 'profile' not in request and 'pastAnswers' not in request
+
+
 def test_checkbox_guidance_distinguishes_notice_acknowledgments_from_independent_facts(tmp_path):
     a, p = setup(tmp_path)
     p = save(a, p, applicationData={'defaultAnswers': ['terms']})

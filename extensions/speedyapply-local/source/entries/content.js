@@ -1,40 +1,51 @@
-import { observeFormControls } from "../../src/custom/control-fields.js";
-import { initializeSubmissionGuard } from "../../src/custom/submission-guard.js";
-import { initializeAutoClose } from "../../src/custom/auto-close.js";
-import { initializeJobAvailability } from "../../src/custom/job-availability.js";
-import { initializeAppliedStatus } from "../../src/custom/applied-status.js";
-import { initializeDiagnostics } from "../../src/custom/diagnostics.js";
-import { initializeControlContent } from "../../src/custom/control-content.js";
-import { initializeReviewPresenter } from "../../src/custom/review-presenter.js";
-import { initializeAiReview } from "../../src/custom/ai-review.js";
-import { watchPage } from "../content/shell.js";
-import { connectOperator } from "../../src/custom/operator-state.js";
+import {
+  isWorkdayReceipt,
+  workdayCompletionPath,
+  publicSuccessRoute,
+} from "../../src/custom/receipt-sites.js";
+import { startReceiptPage } from "../../src/custom/receipt-page.js";
+import { detectApplicationReceipt } from "../../src/custom/application-receipts.js";
+
+async function startForms() {
+  const { initializePage } = await import("../content/start.js");
+  initializePage();
+}
+
+async function start() {
+  if (/\.myworkday(?:jobs|site)\.com$/.test(location.hostname)) {
+    // Helper tabs can redirect to an ordinary page before document_idle.
+    if (/\/activate\//i.test(location.pathname)) return;
+    const check = () =>
+      chrome.runtime.sendMessage({ type: "jobs:gmail-helper" });
+    const result = await check().catch(check);
+    if (result?.helper) return;
+  }
+  // A terminal redirect has its own document. Keep it independent of the
+  // form module graph, including when an unpacked adapter is being edited.
+  if (window === window.top) {
+    const receipt = detectApplicationReceipt(document);
+    if (
+      publicSuccessRoute(location.href) ||
+      (isWorkdayReceipt(location.href) &&
+        workdayCompletionPath.test(location.pathname)) ||
+      (receipt &&
+        !("previouslyApplied" in receipt && receipt.previouslyApplied))
+    ) {
+      startReceiptPage(startForms);
+      return;
+    }
+  }
+  await startForms();
+}
 
 if (!globalThis.__jobsNativePage) {
   globalThis.__jobsNativePage = true;
-  if (/\.myworkday(?:jobs|site)\.com$/.test(location.hostname)) {
-    // Activation URLs are private even when opened manually. A helper may
-    // also redirect to an ordinary sign-in URL before document_idle.
-    if (!/\/activate\//i.test(location.pathname))
-      void chrome.runtime
-        .sendMessage({ type: "jobs:gmail-helper" })
-        .then((result) => {
-          if (!result?.helper) initializePage();
-        })
-        .catch(() => {});
-  } else initializePage();
-}
-
-function initializePage() {
-  void connectOperator();
-  initializeSubmissionGuard();
-  initializeJobAvailability();
-  initializeDiagnostics();
-  observeFormControls(document);
-  initializeControlContent();
-  initializeReviewPresenter();
-  initializeAiReview();
-  initializeAutoClose();
-  initializeAppliedStatus();
-  watchPage();
+  // Chrome caches ESM evaluation. Reinjecting the loader alone will not
+  // repeat a failed startup, so give the normal reconnect sweep a retry.
+  const pending = start();
+  globalThis.__jobsReconnectPage ??= () => pending;
+  void pending.catch((error) => {
+    globalThis.__jobsReconnectPage = start;
+    throw error;
+  });
 }

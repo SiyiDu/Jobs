@@ -222,8 +222,8 @@ export function reviewActions({
       if (activeReview() === own) own.refresh();
     }
   }
-  /** @param {{canProceed?: () => boolean, step?: {action: string, keyboard: boolean}}} [options] */
-  async function confirm({ canProceed = () => true, step = undefined } = {}) {
+  /** @param {{canProceed?: () => boolean, step?: {action: string, keyboard: boolean}, onAdvanced?: () => void}} [options] */
+  async function confirm({ canProceed = () => true, step, onAdvanced } = {}) {
     const own = activeReview();
     if (
       !own ||
@@ -274,6 +274,8 @@ export function reviewActions({
         },
       );
       if (own.stepChanged) return false;
+      // An incomplete handoff can also retire the review, but returns false.
+      if (result === true && !activeReview()) onAdvanced?.();
       return result !== false || activeReview() !== own;
     } catch (error) {
       own.confirmationError = error.message || "无法确认，请检查页面。";

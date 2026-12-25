@@ -107,7 +107,7 @@ function page(
     events,
     messages,
     confirmations: () => confirmations,
-    change: () => listeners.forEach((fn) => fn({ jobsSyncV1: {} }, "local")),
+    change: (changes) => listeners.forEach((fn) => fn(changes, "local")),
   };
 }
 test("Ashby records receipts from its success component regardless of message text", async (t) => {
@@ -214,7 +214,12 @@ test("BambooHR's inline Chinese receipt confirms the posting when it replaces th
     JobsSync: { record: async (...args) => writes.push(args) },
   });
   vm.runInContext(worker, context);
-  const sender = { documentId: "doc", frameId: 0, tab: { id: 1 }, url: posting };
+  const sender = {
+    documentId: "doc",
+    frameId: 0,
+    tab: { id: 1 },
+    url: posting,
+  };
   await context.recordAppliedStatus(live, sender);
   assert.equal(writes[0][0].jobLink, posting);
   assert.equal(writes[0][1].proof, "ats_confirmation");
@@ -330,6 +335,68 @@ test("SmartRecruiters success attribution rechecks the current receipt and recor
   );
   assert.equal(translated.w.detectAppliedStatus().url, smartUrl);
 });
+test("Workable records its visible receipt independently of the fill adapter", async (t) => {
+  const posting = "https://apply.workable.com/fixture/j/123456/";
+  const application = posting + "apply/";
+  const success = application + "?success";
+  const form = '<form data-ui="application-form"></form>';
+  const receipt = `<div data-ui="successful-submit"><h3>Thank you!</h3><div role="status"><h3>Your application has been submitted successfully.</h3><p>A copy will be sent to applicant@example.test.</p></div></div>`;
+  const h = page(
+    t,
+    `<h1 data-ui="job-title">Engineer</h1><main>${form}</main>`,
+    application,
+  );
+  const main = h.w.document.querySelector("main");
+  h.w.history.replaceState({}, "", success);
+  for (const html of [form, form + receipt, `<div hidden>${receipt}</div>`]) {
+    main.innerHTML = html;
+    assert.equal(h.w.detectAppliedStatus(), null);
+  }
+  main.innerHTML = receipt;
+  await until(() =>
+    h.sent.some(({ type }) => type === "jobs:applied-status-observed"),
+  );
+  const live = h.w.detectAppliedStatus();
+  assert.equal(live.jobTitle, "Engineer");
+  assert.equal(live.url, success);
+  assert.equal(live.quote, "");
+
+  const writes = [];
+  const context = vm.createContext({
+    URL,
+    JobsJobMatch,
+    chrome: { tabs: { sendMessage: async () => h.w.detectAppliedStatus() } },
+    JobsTabProfiles: {
+      selectedForPosting: async (_tab, url) => {
+        assert.equal(url, posting);
+        return { id: "profile", profileName: "New Grad" };
+      },
+    },
+    JobsSync: { record: async (...args) => writes.push(args) },
+  });
+  vm.runInContext(worker, context);
+  const sender = {
+    documentId: "doc",
+    frameId: 0,
+    tab: { id: 1 },
+    url: application,
+  };
+  await context.recordAppliedStatus(live, sender, { queueOnly: true });
+  assert.equal(writes[0][0].jobLink, posting);
+  assert.equal(writes[0][1].proof, "ats_confirmation");
+  assert.equal(writes[0][1].profileId, "profile");
+  await assert.rejects(
+    context.recordAppliedStatus(live, {
+      ...sender,
+      url: application.replace("123456", "234567"),
+    }),
+    /current posting/i,
+  );
+  h.w.history.replaceState({}, "", application);
+  assert.equal(h.w.detectAppliedStatus()?.url, application);
+  h.w.history.replaceState({}, "", posting);
+  assert.equal(h.w.detectAppliedStatus(), null);
+});
 test("Dayforce receipt requires the visible success component on the job's result route", async (t) => {
   for (const [html, href] of [
     [
@@ -400,9 +467,8 @@ test("Jane Street and Eightfold confirm their rendered success components with l
     const h = page(t, html, url);
     await until(() => h.messages.at(-1) === "confirmed");
     assert.equal(
-      h.sent.find(
-        (message) => message.type === "jobs:applied-status-observed",
-      )?.quote,
+      h.sent.find((message) => message.type === "jobs:applied-status-observed")
+        ?.quote,
       "",
     );
     const hidden = page(t, `<div hidden>${html}</div>`, url);
@@ -481,6 +547,15 @@ test("iCIMS prioritizes the submission receipt and retains it across a sync fail
     h.confirmations(),
     1,
     "the receipt stops the page while delivery is offline",
+  );
+  h.change({
+    jobsSyncV1: { oldValue: { outbox: [] }, newValue: { outbox: [{}] } },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(
+    attempts,
+    1,
+    "unrelated outbox activity cannot replay a refused receipt",
   );
   h.w.dispatchEvent(new h.w.Event("focus"));
   await until(() => h.messages.at(-1) === "confirmed");

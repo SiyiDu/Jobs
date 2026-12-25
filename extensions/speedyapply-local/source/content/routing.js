@@ -31,6 +31,8 @@ import {
   avatureCareerPosting,
 } from "../../src/custom/receipt-sites.js";
 import { icimsCareerApplyLink } from "../../src/custom/icims-entry.js";
+import { citadelPosting } from "../../src/custom/citadel-site.js";
+import { JobsJobMatch } from "../../src/custom/job-match.js";
 import { qualcommApplyPage } from "../../src/custom/eightfold-site.js";
 import {
   ns2CareerPage,
@@ -47,6 +49,10 @@ import { adpRunApplication } from "./adapters/adp.js";
 import { ashbyRunApplication } from "./adapters/ashby.js";
 import { bamboohrRunApplication } from "./adapters/bamboohr.js";
 import { breezyRunApplication } from "./adapters/breezy.js";
+import {
+  citadelRunApplication,
+  isCitadelStartButton,
+} from "./adapters/citadel.js";
 import { comeetRunApplication } from "./adapters/comeet.js";
 import { dayforceRunApplication } from "./adapters/dayforce.js";
 import { doverRunApplication } from "./adapters/dover.js";
@@ -146,6 +152,25 @@ function jobsRunAdapter({ id, script, entry = undefined }, options) {
 /** @satisfies {Array<{entry?: EntryStage, [key: string]: unknown}>} */
 var jobsAdapterRoutes = [
   {
+    id: "citadel",
+    script: citadelRunApplication,
+    pattern: citadelPosting,
+    entry: {
+      page: {
+        test: (url) =>
+          citadelPosting.test(url) &&
+          !document.querySelector(platformStructure.citadel.root),
+      },
+      form: platformStructure.citadel.root,
+      steps: [
+        {
+          find: platformStructure.citadel.start,
+          match: isCitadelStartButton,
+        },
+      ],
+    },
+  },
+  {
     id: "avature",
     script: avatureRunApplication,
     selector: avatureWizardField,
@@ -232,6 +257,34 @@ var jobsAdapterRoutes = [
     entry: {
       page: /^https?:\/\/[^/?#]+\.(?:myworkdayjobs|myworkdaysite)\.com\/(?![^?#]*\/apply(?:[/?#]|$))[^?#]*\/job\/[^?#]+(?:[?#].*)?$/,
       form: platformStructure.workday.root,
+      continuation: {
+        // A partner can land directly on the method chooser. Workday may
+        // mount a sign-in form at the same URL, so require the live action.
+        page: {
+          test: (url) =>
+            /^https:\/\/[^/?#]+\.(?:myworkdayjobs|myworkdaysite)\.com\/[^?#]*\/job\/[^?#]+\/apply(?:\/apply)?\/?(?:[?#].*)?$/i.test(
+              url,
+            ) && !!jobsStepControl('a[data-automation-id="applyManually"]'),
+        },
+        form: [
+          platformStructure.workday.next,
+          platformStructure.workday.signInChoices,
+          platformStructure.workday.signInControl,
+          platformStructure.workday.createAccountControl,
+        ].join(","),
+        action: "continue-entry",
+        manualPhase: "choose-application-method",
+        resumeMethod: false,
+        steps: [
+          {
+            find: 'a[data-automation-id="applyManually"][href]',
+            match: (link) =>
+              link.origin === location.origin &&
+              /\/apply\/applyManually\/?$/i.test(link.pathname) &&
+              JobsJobMatch.same(location.href, link.href),
+          },
+        ],
+      },
       steps: [
         'a[data-automation-id="adventureButton"]',
         'a[data-automation-id="applyManually"]',
@@ -361,9 +414,10 @@ var jobsAdapterRoutes = [
   {
     id: "workable",
     script: workableRunApplication,
+    inlineReceipt: true,
     entry: {
       page: /^https:\/\/apply\.workable\.com\/[^/?#]+\/j\/[^/?#]+\/?(?:[?#].*)?$/,
-      form: 'form[data-ui="application-form"]',
+      form: platformStructure.workable.root,
       steps: ['a[data-ui="apply-button"]'],
     },
     pattern: RegExp(`^https://apply\\.workable\\.com/`),

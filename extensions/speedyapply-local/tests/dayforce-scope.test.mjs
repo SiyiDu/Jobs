@@ -38,6 +38,89 @@ const setup = (t, html = candidate) =>
     url: "https://jobs.dayforcehcm.com/en-US/fixture/candidateportal/jobs/1/apply/manualApplication",
   });
 
+const acknowledgementDeclaration =
+  "By submitting this information, I confirm that the information submitted is true and complete to the best of my knowledge.";
+
+async function setupAcknowledgement(t) {
+  const h = await setup(
+    t,
+    `<section test-id="manual-application-dayforce-jobs">
+      <div test-id="application-step-submit">
+        <div class="ant-spin-container">
+          <h2>Candidate Acknowledgement</h2>
+          <div class="ant-typography"><p>${acknowledgementDeclaration}</p></div>
+          <form>
+            <label><input type="checkbox" test-id="user-acknowledged-checkbox">
+              I agree to the Candidate Acknowledgement
+            </label>
+          </form>
+        </div>
+      </div>
+      <button type="button" test-id="application-submit" disabled>Submit</button>
+    </section>`,
+  );
+  const { doc, w } = h;
+  const root = w.JobsPlatformConfig.root(doc, "dayforce");
+  const checkbox = root.querySelector("input");
+  const submit = root.querySelector("button");
+  const sendMessage = w.chrome.runtime.sendMessage;
+  w.chrome.runtime.sendMessage = async (message) => {
+    if (message.type !== "jobs:question-types") return sendMessage(message);
+    const [field] = message.fields;
+    assert.equal(field.description, acknowledgementDeclaration);
+    return {
+      data: { types: { [field.fieldId]: { type: "application_terms" } } },
+    };
+  };
+  checkbox.addEventListener("change", () => {
+    submit.disabled = !checkbox.checked;
+  });
+  return { ...h, root, checkbox, submit };
+}
+
+test("Dayforce resolves the required submit acknowledgement with its declaration", async (t) => {
+  const h = await setupAcknowledgement(t);
+  const { doc, w, root, checkbox, submit } = h;
+  const reader = w.JobsControlFields.create(doc, () => root);
+  assert.equal(checkbox.required, false);
+  const [row] = reader.scan();
+  assert.equal(row.public.required, true);
+  assert.equal(row.description, acknowledgementDeclaration);
+
+  let clicks = 0;
+  submit.onclick = () => clicks++;
+  assert.equal(
+    await h.fill(() => {}, {
+      root,
+      current: { ...profile, applicationData: { defaultAnswers: ["terms"] } },
+    }),
+    true,
+  );
+  assert.equal(checkbox.checked, true);
+  assert.equal(
+    w.JobsPlatformConfig.navigation(doc, "dayforce", "submit"),
+    submit,
+  );
+  assert.equal(clicks, 0);
+  assert.equal(h.requests.length, 0);
+});
+
+test("Dayforce offers review when the Profile has no declaration preference", async (t) => {
+  const h = await setupAcknowledgement(t);
+  const { w, root, checkbox, submit } = h;
+  assert.equal(
+    await h.fill(() => {}, {
+      root,
+      action: "submit",
+      selector: w.JobsPlatformConfig.structure.dayforce.submit,
+    }),
+    false,
+  );
+  assert.equal(checkbox.checked, false);
+  assert.equal(submit.disabled, true);
+  assert.equal(h.phases.at(-1), "ai-review");
+});
+
 test("Dayforce questionnaire and review stay scoped while ambiguous or missing applications fail closed", async (t) => {
   const h = await setup(t),
     config = h.w.JobsPlatformConfig,

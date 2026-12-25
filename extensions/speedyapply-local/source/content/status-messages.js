@@ -4,6 +4,7 @@ import { JobsDOMWait } from "../../src/custom/dom-wait.js";
 import { fillEmailVerification } from "../../src/custom/email-verification.js";
 import { JobsReviewPresenter } from "../../src/custom/review-presenter.js";
 import { statusText } from "../../src/custom/status-catalog.js";
+import { sendPageStatus } from "../../src/custom/panel-publication.js";
 import { JobsPlatformConfig } from "../../src/custom/platform-config.js";
 import { JobsSubmissionGuard } from "../../src/custom/submission-guard.js";
 import { JobsAIReview } from "../../src/custom/ai-review.js";
@@ -178,18 +179,10 @@ export function statusMessages(
           run: panel.run,
           ...extra,
         };
-        // Retry only the status delivery, never a submission or receipt write.
-        const reply = await chrome.runtime
-          .sendMessage(message)
-          .catch(() => null);
-        if (
-          (!reply || reply.error) &&
-          extra.receiptSaved === true &&
-          panel.active &&
-          panel.last?.extra === extra &&
-          location.href === documentUrl
-        )
-          await chrome.runtime.sendMessage(message);
+        await sendPageStatus(
+          message,
+          () => panel.active && panel.last?.extra === extra,
+        );
       })
       .catch(() => {});
     return panel.transport;

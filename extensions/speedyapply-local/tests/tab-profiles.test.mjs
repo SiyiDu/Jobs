@@ -701,3 +701,25 @@ test("SAP posting redirect resolves the original internship before the tenant-on
   h.tabs.set(other.id, other);
   assert.equal(await h.scope.ensure({ tab: other }, false), null);
 });
+
+test("batch skips Workday variants before opening another tab", async () => {
+  const f = setup();
+  const base = "https://fixture.wd5.myworkdayjobs.com/jobs/job/City/Engineer_R1";
+  f.chrome.tabs.query = async () => [{ url: base + "/apply/applyManually" }];
+  const opened = [];
+  f.chrome.tabs.create = async ({ url }) => {
+    opened.push(url);
+    return { id: opened.length + 10 };
+  };
+  const other = base.replace("_R1", "_R2");
+  const links = [base, other, other + "/apply?source=Eightfold"].map(
+    (url, index) => ({
+      url,
+      jobId: String(index + 1).repeat(24),
+      kind: "newgrad",
+    }),
+  );
+  const { data } = await f.request({ type: "jobs:open-batch", links });
+  assert.deepEqual(opened, [other]);
+  assert.deepEqual([...data.skipped], [links[0].jobId, links[2].jobId]);
+});

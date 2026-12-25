@@ -472,6 +472,15 @@
       "theme": "education",
       "additional": true
     },
+    "highest education": {
+      "topic": "completed_education",
+      "field": "applicationData.highestCompletedEducation",
+      "kind": "degree",
+      "personal": true,
+      "theme": "education",
+      "additional": true,
+      "includePartialEducation": true
+    },
     "highest completed education": {
       "topic": "completed_education",
       "field": "applicationData.highestCompletedEducation",
@@ -612,6 +621,15 @@
       "field": "applicationData.earliestStartDate",
       "kind": "exact-date",
       "personal": true,
+      "theme": "availability",
+      "additional": true
+    },
+    "date available": {
+      "topic": "start_date",
+      "field": "applicationData.earliestStartDate",
+      "kind": "exact-date",
+      "personal": true,
+      "dateControlOnly": true,
       "theme": "availability",
       "additional": true
     },

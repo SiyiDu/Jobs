@@ -8,7 +8,7 @@ import { applicationStorage } from "./application-storage.js";
 const key = "jobsCompanyApplicationsV1";
 /** @type {Promise<unknown>} */
 let pending = Promise.resolve();
-/** @typedef {{scope:string,app:string,order:number,seq:number,paused:boolean}} Row */
+/** @typedef {{scope:string,app:string,order:number,seq:number,paused:boolean,posting?:string}} Row */
 /** @typedef {{rows:Record<string,Row>,owners:Record<string,string>,finished:Record<string,boolean>,sequence:number}} Queue */
 /** @param {Queue} data @param {string} tab */
 const phase = (data, tab) => {
@@ -16,16 +16,32 @@ const phase = (data, tab) => {
   if (!row) return "";
   if (data.finished[row.app]) return "finished";
   if (row.paused) return "paused";
+  if (duplicate(data, row)) return "handed-off";
   if (data.owners[row.scope] !== row.app) return "queued";
   const latest = Object.values(data.rows).every(
     (other) => other.app !== row.app || other.seq <= row.seq,
   );
   return latest ? "started" : "handed-off";
 };
+// Keep the first form in control when another board reaches the same
+// requisition. Independent tabs keep their own Profile and action claims.
+/** @param {Queue} data @param {Row} row */
+function duplicate(data, row) {
+  return (
+    !!row.posting &&
+    Object.values(data.rows).some(
+      (other) =>
+        other.scope === row.scope &&
+        other.posting === row.posting &&
+        other.order < row.order &&
+        !data.finished[other.app],
+    )
+  );
+}
 /** @param {Queue} data */
 function promote(data) {
   const live = Object.values(data.rows).filter(
-    (row) => !data.finished[row.app],
+    (row) => !data.finished[row.app] && !duplicate(data, row),
   );
   for (const scope of new Set([
     ...Object.keys(data.owners),
@@ -60,7 +76,14 @@ export function companyApplication(tabId, scope, action, options = {}) {
     const row = data.rows[tabId];
     if (action === "release") {
       if (!row && options.finished) return { state: "" };
-      if (options.finished) data.finished[row.app] = true;
+      if (options.finished) {
+        data.finished[row.app] = true;
+        if (row.posting) {
+          for (const other of Object.values(data.rows))
+            if (other.scope === row.scope && other.posting === row.posting)
+              data.finished[other.app] = true;
+        }
+      }
       delete data.rows[tabId];
     } else if (action === "claim") {
       const app = String(options.application);
@@ -75,8 +98,10 @@ export function companyApplication(tabId, scope, action, options = {}) {
           order: joined?.order ?? ++data.sequence,
           seq: ++data.sequence,
           paused: options.paused === true,
+          ...(options.posting ? { posting: options.posting } : {}),
         };
       } else {
+        if (options.posting) row.posting = options.posting;
         row.paused = options.paused === true;
         // The tab where the person starts or resumes acts for its application.
         if (options.resume) row.seq = ++data.sequence;

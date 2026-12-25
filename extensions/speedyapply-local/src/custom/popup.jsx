@@ -37,6 +37,7 @@ function flowSummary(settings) {
     "自动提交" + onOff(flags.autoSubmit),
     "自动关闭" +
       onOff(settings.enabled && flags.autoCloseFinishedPages !== false),
+    "答完切页" + onOff(flags.autoSwitchQuickPage === true),
   ].join(" · ");
 }
 

@@ -1,5 +1,4 @@
 import { profileFields, historyFields } from "../shared/profile-fields.js";
-import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { jobsWatchSteps } from "../shared/step-watcher.js";
 import { fillHistoryEditors } from "../shared/history-editor.js";
 import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
@@ -9,7 +8,6 @@ import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsEnsureResume,
@@ -25,7 +23,6 @@ async function workableRunApplication({
   ctx: context,
 }) {
   const posting = location.pathname;
-  let tracking = false;
   jobsWatchSteps(
     "workable",
     async (form, live) => {
@@ -36,13 +33,6 @@ async function workableRunApplication({
       await jobsMountManualAnswerControls(context, [
         [`//form[@data-ui='application-form']//textarea`, `ancestor::label[1]`],
       ]);
-      if (!current()) return;
-      if (!tracking) {
-        tracking = true;
-        await workableTrackApplication(
-          Boolean(autofillSettings.saveApplications),
-        );
-      }
       if (!current()) return;
       await JobsAutomatic.advance({
         root: form,
@@ -250,38 +240,9 @@ function workableFormatMonth(monthValue) {
   // Keep semantic precision; the native/month widget owns its display format.
   return monthValue;
 }
-async function workableTrackApplication(record = true) {
-  const url = window.location.href,
-    jobTitle =
-      document.querySelector(`h1[data-ui='job-title']`)?.textContent || ``,
-    companyLink =
-      /** @type {HTMLAnchorElement} */ (
-        document.querySelector(`[data-ui='company-url']`)
-      )?.href ||
-      url.match(/(https:\/\/apply\.workable\.com\/[^/]+)/)?.[1] ||
-      ``,
-    companyName =
-      /** @type {HTMLImageElement} */ (
-        document.querySelector(`[data-ui='header-logo'] img`)
-      )?.alt ||
-      document.title.split(` - `).pop()?.trim() ||
-      ``,
-    jobLink =
-      url.match(/(https:\/\/apply\.workable\.com\/[^/]+\/j\/[^/]+\/)/)?.[1] ||
-      ``;
-  void jobsReportJobTitle(jobTitle);
-  if (!record) return;
-  jobsWatchConfirmation("workable", {
-    jobTitle,
-    jobLink,
-    companyLink,
-    companyName,
-  });
-}
 export {
   workableRunApplication,
   workableFillApplication,
   workableAddEntries,
   workableFormatMonth,
-  workableTrackApplication,
 };

@@ -47,6 +47,7 @@ import {
   knownReason,
   statusGroup,
   statusText,
+  receiptSettled,
 } from "../../src/custom/status-catalog.js";
 import {
   detectApplicationReceipt,
@@ -60,7 +61,7 @@ import {
 } from "../../src/custom/receipt-sites.js";
 
 const postingHeading =
-  '[data-automation-id="jobPostingHeader"],[data-automation-id="jobTitleHeading"],#job-description-mount-point .job-description-title,#job-application-mount-point .ja__title-job-title';
+  '[data-automation-id="jobPostingHeader"],[data-automation-id="jobTitleHeading"],#job-description-mount-point .job-description-title,#job-application-mount-point .ja__title-job-title,h1[data-ui="job-title"]';
 const descriptionSelector =
   '[data-automation-id="jobPostingDescription"],.jobs-description,.job-description,.iCIMS_JobContent,[itemprop="description"]';
 const metadataSelector = `title,h1,${postingHeading},${descriptionSelector},script[type="application/ld+json"]`;
@@ -119,7 +120,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
     terminal = "",
     receiptJob = undefined,
     submissionUrl = "",
-    savedSubmissionUrl = "",
+    delivery,
     historicalConfirmed = false,
     outcomeUrl = location.href;
   let submissionWait;
@@ -324,7 +325,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
       terminal = "";
       receiptJob = undefined;
       submissionUrl = "";
-      savedSubmissionUrl = "";
+      delivery = undefined;
       historicalConfirmed = false;
       outcomeUrl = location.href;
       if (reannounce) value = "preparing";
@@ -348,11 +349,19 @@ export function statusPresenter(context, { canFill = true } = {}) {
       ].includes(value)
     )
       value = "already-applied";
-    // The first site observation stops filling before the outbox write.
-    // Reannouncing it (including a failed write) cannot authorize closing.
+    // Stop filling on observation, then let the local write finish before
+    // closing. Its outcome describes sync, not the site's submission.
     if (!reannounce && statusGroup(value) === "submitted") {
       submissionUrl = reportedUrl;
-      if (receiptSaved) savedSubmissionUrl = reportedUrl;
+      if (
+        receiptSettled(deliveryPhase, receiptSaved) &&
+        (delivery?.url !== reportedUrl || !delivery.saved)
+      )
+        delivery = {
+          url: reportedUrl,
+          phase: deliveryPhase,
+          saved: receiptSaved,
+        };
     }
     // A saved receipt belongs to the posting's history, not this document's
     // current form. Keep its notice without replacing live progress/errors.
@@ -444,6 +453,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
     // cause (the AI service did not answer).
     const unwritten =
       value === "review-unconfirmed" || cause?.reason === "review_incomplete";
+    const result =
+      submissionUrl && submissionUrl === delivery?.url ? delivery : undefined;
     let text = !known
       ? value || statusText("idle")
       : blockers.length && unwritten
@@ -453,8 +464,11 @@ export function statusPresenter(context, { canFill = true } = {}) {
             !knownReason(value, cause?.reason)
           ? `还有 ${blockers.length} 题要你补`
           : statusText(
-              ["applied-sync-failed", "receipt-unsaved"].includes(deliveryPhase)
-                ? deliveryPhase
+              statusGroup(value) === "submitted" &&
+                ["applied-sync-failed", "receipt-unsaved"].includes(
+                  result?.phase,
+                )
+                ? result.phase
                 : value,
               cause?.reason,
               cause?.detail,
@@ -479,8 +493,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
                 ? (JobsPageSession?.savedReceiptUrl?.(receiptJob) ??
                   submissionUrl)
                 : submissionUrl,
-            receiptSaved:
-              !!submissionUrl && submissionUrl === savedSubmissionUrl,
+            receiptSaved: result?.saved === true,
+            receiptSettled: !!result,
           }
         : {}),
       ...(value === "confirmed" && receiptJob ? { jobUrl: receiptJob } : {}),
@@ -859,8 +873,8 @@ export async function startPage(
           "handed-off": "application-handoff",
           finished: "previously-confirmed",
         }[run] || "ready-to-start",
-        // Releasing the company slot can precede the outbox write. Only
-        // restoreSubmissionStatus or the receipt observer can attest to it.
+        // A finished run alone does not establish persistence. Only the
+        // status lookup or this document's observer can attest to it.
         { receiptSaved: false },
       );
       return true;

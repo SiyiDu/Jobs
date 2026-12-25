@@ -620,6 +620,12 @@ export function initializeTabProfiles() {
     await register({ links: rows }, sender);
     const existing = await chrome.tabs.query({ windowId });
     const urls = new Set(existing.map((tab) => tab.pendingUrl || tab.url));
+    // Workday locale, tracking and step URLs all identify the same requisition.
+    const workdayKey = (url) => {
+      const key = JobsJobMatch.key(url);
+      return key && JSON.parse(key)[1] === "workday" ? key : undefined;
+    };
+    const postings = new Set([...urls].map(workdayKey).filter(Boolean));
     const opened = [],
       skipped = [],
       seen = new Set();
@@ -631,7 +637,12 @@ export function initializeTabProfiles() {
       }
       if (seen.has(jobId)) continue;
       seen.add(jobId);
-      if (urls.has(url) || keeper?.known.has(jobId)) {
+      const posting = workdayKey(url);
+      if (
+        urls.has(url) ||
+        (posting && postings.has(posting)) ||
+        keeper?.known.has(jobId)
+      ) {
         skipped.push(jobId);
         continue;
       }
@@ -643,6 +654,7 @@ export function initializeTabProfiles() {
       }
       opened.push(jobId);
       urls.add(url);
+      if (posting) postings.add(posting);
       if (keeper) await keeper.track(tabId, jobId);
     }
     return { opened, skipped, untried };

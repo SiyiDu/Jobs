@@ -102,13 +102,16 @@ async function binding(wait, account) {
   ]);
   const selected = /** @type {any} */ (session[profileKey]);
   const run = /** @type {any} */ (local[runKey]);
-  if (!selected?.id || !run?.id || run.state !== "started") return null;
+  if (!run?.id || run.state !== "started") return { stage: "mail-binding" };
+  if (!selected?.id) return { stage: "mail-wait-binding" };
   const settings = /** @type {any} */ (local.autofillAccount);
   const email =
     wait.kind === "workday" && !settings?.useProfileEmail
       ? settings?.accountEmail
       : selected.profile?.contactData?.email;
-  if (email?.trim().toLowerCase() !== account.address) return null;
+  const address = email?.trim().toLowerCase();
+  if (!address) return { stage: "mail-binding" };
+  if (address !== account.address) return { stage: "mail-account" };
   const since = await searchStart(wait, run, selected, settings);
   const owner = JSON.stringify([
     since,
@@ -242,6 +245,7 @@ export function gmailMonitor(resolve = JobsRequests.resolveJob) {
     ]);
     const used = /** @type {string[]} */ (stored[usedKey] || []);
     const waits = [];
+    let waitingForProfile = false;
     await Promise.all(
       tabs.map(async (tab) => {
         const status = /** @type {any} */ (stored[panelKey(tab.id, "status")]);
@@ -277,13 +281,18 @@ export function gmailMonitor(resolve = JobsRequests.resolveJob) {
         if (Date.now() - status.mailSince >= timeout) {
           await progress(
             wait,
-            stage === "mail-wait-retry" ? "mail-query-error" : "mail-timeout",
+            stage === "mail-wait-binding"
+              ? "mail-binding"
+              : stage === "mail-wait-retry"
+                ? "mail-query-error"
+                : "mail-timeout",
           );
           return;
         }
         const bound = await binding(wait, account);
-        if (!bound) {
-          await progress(wait, "mail-account");
+        if (bound.stage) {
+          if (bound.stage === "mail-wait-binding") waitingForProfile = true;
+          if (stage !== bound.stage) await progress(wait, bound.stage);
           return;
         }
         Object.assign(wait, bound);
@@ -321,7 +330,7 @@ export function gmailMonitor(resolve = JobsRequests.resolveJob) {
       companies.clear();
       stream = null;
       if (account && !account.expired) await stopWatch(account);
-      return false;
+      return waitingForProfile;
     }
     const connected = await gmailAccount();
     if (connected?.id !== account.id || connected.expired) return false;

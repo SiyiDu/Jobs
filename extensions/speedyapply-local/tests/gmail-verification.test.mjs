@@ -729,6 +729,31 @@ function fixture(t) {
   return api;
 }
 
+test("Oracle mail waits for a late Profile and rejects a mismatched mailbox", async (t) => {
+  const h = fixture(t);
+  await gmailSettings("connect");
+  const waiting = h.add(1, "oracle");
+  const mismatch = h.add(2, "oracle");
+  const inactive = h.add(3, "oracle");
+  const profile = h.session.profile_1;
+  delete h.session.profile_1;
+  h.session.profile_2.profile.contactData.email = "other@example.test";
+  delete h.local["jobsApplicationRun:3"];
+  h.messages = [message("oracle")];
+
+  assert.equal(await h.poll(), true);
+  assert.equal(waiting.mailStage, "mail-wait-binding");
+  assert.equal(mismatch.mailStage, "mail-account");
+  assert.equal(inactive.mailStage, "mail-binding");
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.writes, []);
+
+  h.session.profile_1 = profile;
+  await h.poll();
+  await until(() => waiting.mailStage === "mail-filled");
+  assert.deepEqual(h.writes, [[1, "012345"]]);
+});
+
 test("a transient Gmail error stays in progress until the next successful read", async (t) => {
   const h = fixture(t);
   await gmailSettings("connect");

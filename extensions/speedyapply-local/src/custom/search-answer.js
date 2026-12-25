@@ -1,6 +1,7 @@
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
 import { JobsOptionMatch } from "./option-match.js";
+import { AnswerVocabulary } from "./answer-vocabulary.js";
 
 // The Profile catalog supplies common aliases. Other country names and codes
 // come from the browser's region names, including territories used by place pickers.
@@ -35,6 +36,11 @@ const binaryLabels = new Map([
   ["否", "No"],
 ]);
 
+const applicabilityQueries =
+  AnswerVocabulary.optionConcepts.applicability.not_applicable.filter(
+    (label) => label !== "None",
+  );
+
 // A search query is bound to the current field. The existing component then finds an
 // equivalent offered label and commits it through the same guarded writer.
 export function searchAnswerSpec(answer, field, profile = {}, component = "") {
@@ -62,7 +68,23 @@ export function searchAnswerSpec(answer, field, profile = {}, component = "") {
   if (field.type !== "search-choice") return null;
   const query = answer.value;
   const literal = { tiers: [[query]], query, strict: true };
-  const equivalent = binaryLabels.get(JobsOptionMatch.loose(query));
+  const normalized = JobsOptionMatch.loose(query);
+  if (
+    applicabilityQueries.some(
+      (label) => JobsOptionMatch.loose(label) === normalized,
+    )
+  )
+    return {
+      ...literal,
+      queries: [
+        query,
+        ...applicabilityQueries.filter(
+          (label) => JobsOptionMatch.loose(label) !== normalized,
+        ),
+      ],
+      stopOnCandidates: true,
+    };
+  const equivalent = binaryLabels.get(normalized);
   if (equivalent) return { ...literal, tiers: [[query], [equivalent]] };
   const parts = query.split(",").map((part) => part.trim());
   if (![2, 3].includes(parts.length) || !parts.every(Boolean)) return literal;

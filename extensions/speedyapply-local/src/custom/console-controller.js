@@ -1,9 +1,12 @@
+import { createQuickSwitch } from "./quick-switch.js";
+
 // The answer console follows every application tab. Each page change is
 // announced by the worker (jobs:panel-changed); tab lifecycle events and a slow
 // heartbeat cover pages that change without a status report. Closed tabs are
 // reported with the rows, so the view can tell a closed page from one whose
 // records are briefly cleared while it reloads.
-export function createConsoleController(api, changed) {
+export function createConsoleController(api, changed, open = undefined) {
+  const quickSwitch = createQuickSwitch(api, open);
   let disposed = false,
     timer,
     heartbeat,
@@ -78,6 +81,7 @@ export function createConsoleController(api, changed) {
     }
   };
   const tabRemoved = (/** @type {number} */ tabId) => {
+    quickSwitch.removed(tabId);
     if (Number.isInteger(tabId) && !removed.includes(tabId)) {
       removed.push(tabId);
       if (removed.length > 200) removed.shift();
@@ -106,7 +110,9 @@ export function createConsoleController(api, changed) {
     }
   };
   return {
+    cancelSwitch: quickSwitch.cancel,
     start() {
+      const preference = quickSwitch.start();
       api.runtime.onMessage.addListener(message);
       api.tabs.onRemoved.addListener(tabRemoved);
       api.tabs.onUpdated.addListener(tabUpdated);
@@ -114,10 +120,11 @@ export function createConsoleController(api, changed) {
         full = true;
         schedule(0);
       }, 15000);
-      return refresh();
+      return Promise.all([preference, refresh()]);
     },
     dispose() {
       disposed = true;
+      quickSwitch.dispose();
       clearTimeout(timer);
       clearInterval(heartbeat);
       api.runtime.onMessage.removeListener(message);
@@ -138,7 +145,7 @@ export function createConsoleController(api, changed) {
         documentId: row.review.documentId,
         action,
         itemId,
-        payload,
+        payload: quickSwitch.track(row.tabId, row.review, action, payload),
       }).finally(() => actions.delete(key));
       actions.set(key, task);
       return task;

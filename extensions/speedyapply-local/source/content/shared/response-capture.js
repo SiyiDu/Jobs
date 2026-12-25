@@ -96,7 +96,8 @@ export function jobsWatchReceiptRoute(
       if (await saveReceipt(application)) savedFor = jobLink;
     })()
       .catch(() => {
-        if (current()) setMessage?.("receipt-unsaved");
+        // A failed prerequisite lookup has not established a receipt yet.
+        if (current()) setMessage?.("submission-unconfirmed");
       })
       .finally(() => {
         pending = undefined;

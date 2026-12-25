@@ -240,7 +240,15 @@ export function initializeSync() {
         for (const [key, at] of Object.entries(state.seen))
           if (Date.now() - at > 90 * 86400000) delete state.seen[key];
         JobsPrivateSession.assertCurrent(epoch);
-        await write(state);
+        try {
+          await write(state);
+        } catch (error) {
+          // The page can exit on a verified receipt. Retry a transient local
+          // storage failure inside this serialized write with the same event ID.
+          if (proof !== "ats_confirmation") throw error;
+          JobsPrivateSession.assertCurrent(epoch);
+          await write(state);
+        }
         return true;
       });
       // The receipt's tab attribution is secondary; the saved event stands.

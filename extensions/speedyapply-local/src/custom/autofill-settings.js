@@ -7,6 +7,7 @@ export function effectiveAutofillSettings(data) {
       // person chose to start each one from the side panel.
       autoStart: true,
       autoClickNextPage: false,
+      autoSwitchQuickPage: false,
       autoApproveLongDrafts: false,
       autoSubmit: false,
       autoCloseFinishedPages: true,

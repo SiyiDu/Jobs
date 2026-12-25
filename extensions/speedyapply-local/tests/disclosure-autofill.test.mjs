@@ -18,6 +18,7 @@ function fixture(
   }).window;
   t.after(() => w.close());
   let aiCalls = 0;
+  const requested = [];
   const events = [];
   const profile = { employmentData };
   w.JobsControlConfig = { enabled: false, observe: true };
@@ -30,6 +31,7 @@ function fixture(
           return { data: { id: "fixture", profile } };
         if (message.type === "jobs:auto-answers") {
           aiCalls++;
+          requested.push(...message.fields);
           throw Error("provider offline");
         }
         return { data: [] };
@@ -41,6 +43,7 @@ function fixture(
     w,
     profile,
     events,
+    requested,
     aiCalls: () => aiCalls,
     run: () =>
       w.JobsAutomatic.advance({
@@ -58,6 +61,56 @@ const disabilityOptions = [
   "No, I do not have a disability and have not had one in the past.",
   "I do not want to answer.",
 ];
+
+test("disability and military service statements match the bound Profile", (t) => {
+  const h = fixture(t, "");
+  const api = h.w.JobsProfileAnswers;
+  const disability = [
+    "Yes, I have a disability or have had one in the past.",
+    "No, I do not have a disability and I have not had one in the past.",
+    "I do not wish to answer",
+  ];
+  const veteran = [
+    "I AM NOT A VETERAN and I have not served in the Armed Forces of the United States of America",
+    "I AM NOT A PROTECTED VETERAN – I am serving, or have previously served",
+    "I CHOOSE NOT TO SELF-IDENTIFY",
+  ];
+  for (const [question, options, employmentData, expected] of [
+    ["Disability Status*", disability, { disability: false }, disability[1]],
+    ["Disability Status*", disability, { disability: true }, disability[0]],
+    [
+      "Please provide your current Veteran status.*",
+      veteran,
+      { veteran: false, militaryService: "never" },
+      veteran[0],
+    ],
+    [
+      "Please provide your current Veteran status.*",
+      veteran,
+      { veteran: false },
+      null,
+    ],
+  ]) {
+    const resolved = api.resolve(question, { employmentData }, { options });
+    assert.equal(api.select(resolved, options), expected);
+  }
+});
+
+test("a long unmatched option sends the known disclosure to the AI matcher", async (t) => {
+  const h = fixture(
+    t,
+    `<label>Disability Status* <select required>
+    <option value="">Choose</option>
+    <option value="yes">I currently have, or formerly had, a disability.</option>
+    <option value="no">I have never had a disability.</option>
+  </select></label>`,
+  );
+  await h.run();
+  assert.equal(
+    h.requested[0].matchValue,
+    "I do not have a disability and have not had one in the past.",
+  );
+});
 
 test("independent disability statement checkboxes agree with the explicit Profile fact", async (t) => {
   const h = fixture(

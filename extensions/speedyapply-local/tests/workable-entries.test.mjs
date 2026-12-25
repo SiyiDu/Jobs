@@ -235,6 +235,76 @@ test("Workable Save that leaves its editor open holds, without minting another i
   assert.equal(h.saves(), 1);
 });
 
+test("Workable fills Date available from the Profile as a complete masked date", async (t) => {
+  const h = await adapterPage(t, {
+    site: "workable",
+    url: "https://apply.workable.com/fixture/j/123456/apply/",
+    html: `<form data-ui="application-form">
+      <label id="date-label" for="available">Date available</label>
+      <div class="react-datepicker__input-container">
+        <input type="text" id="available" aria-labelledby="date-label" inputmode="tel" placeholder="MM/DD/YYYY" required>
+      </div>
+    </form>`,
+  });
+  const date = h.doc.querySelector("#available");
+  date.addEventListener("blur", () => {
+    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(date.value)) date.value = "";
+  });
+  await h.fill(() => undefined, {
+    current: {
+      ...profile,
+      applicationData: { earliestStartDate: "2030-06-10" },
+    },
+  });
+  assert.equal(date.value, "06/10/2030");
+  assert.equal(h.requests.length, 0, "the bound Profile supplies the date");
+});
+
+test("Workable distinguishes a single salary amount from a salary range", async (t) => {
+  const h = await adapterPage(t, {
+    site: "workable",
+    url: "https://apply.workable.com/fixture/j/123456/apply/",
+    html: `<form data-ui="application-form">
+      <label for="CA_1">What is your desired salary?</label>
+      <div data-role="illustrated-input">
+        <input id="CA_1" data-ui="CA_1" type="text" texts="[object Object]" required>
+      </div>
+      <label for="CA_2">Describe your salary expectations</label>
+      <div data-role="illustrated-input"><input id="CA_2" data-ui="CA_2" type="text"></div>
+    </form>`,
+    ai: () => ({ state: "answer", value: "150000", needsConfirmation: false }),
+  });
+  const root = h.doc.querySelector("form");
+  const reader = h.w.JobsControlFields.create(h.doc, () => root, {
+    write: true,
+  });
+  const [amount, description] = reader.scan();
+  assert.equal(amount.public.type, "number");
+  assert.equal(description.public.type, "text");
+
+  await h.fill(() => undefined, {
+    current: {
+      ...profile,
+      applicationData: {
+        salaryPreference: "custom",
+        salaryCurrency: "USD",
+        salaryBaseRange: "140000-160000",
+        salaryTotalRange: "180000-200000",
+      },
+    },
+  });
+  assert.equal(h.requests[0].fields[0].type, "number");
+  assert.equal(amount.node.value, "", "AI cannot choose the pay basis");
+  await assert.rejects(
+    reader.apply(amount, "$140,000–$160,000 annually"),
+    /single number/,
+  );
+  assert.equal(amount.node.value, "");
+  await reader.apply(amount, "150000");
+  assert.equal(amount.node.value, "150,000");
+  assert.equal(reader.response(reader.scan()[0])?.response, "150000");
+});
+
 test("Workable existing editor is preserved and identical fields outside the entry are untouched", async (t) => {
   const h = page(t);
   h.root.insertAdjacentHTML(

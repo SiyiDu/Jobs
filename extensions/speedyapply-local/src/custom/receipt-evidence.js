@@ -7,6 +7,7 @@ import {
   ashbyApplicationJobUrl,
   ashbyReceiptPosting,
   bamboohrPostingUrl,
+  workableApplicationJobUrl,
   workdayApplicationLanding,
   workdayReceiptMatchesAttempt,
   oracleCandidateRoute,
@@ -520,6 +521,22 @@ export function detectRoutedReceiptEvidence(doc, jobUrl) {
     if (!receipt) return null;
     const { node, ...evidence } = receipt;
     return evidence;
+  }
+  if (workableApplicationJobUrl(doc.URL)) {
+    const { root, confirmation } = platformStructure.workable;
+    if (receiptComponent(doc, root)) return null;
+    const receipt = componentReceipt(doc, confirmation);
+    return (
+      receipt && {
+        ...receipt,
+        jobTitle: text(doc.querySelector('h1[data-ui="job-title"]')),
+        companyName:
+          doc
+            .querySelector('[data-ui="header-logo"] img')
+            ?.getAttribute("alt")
+            ?.trim() || "",
+      }
+    );
   }
   if (icimsReceiptJobUrl(doc.URL)) {
     const frame = icimsReceiptFrame(doc, jobUrl);

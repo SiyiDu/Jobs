@@ -1,5 +1,7 @@
 import { eightfoldAuthModal, qualcommApplyPage } from "./eightfold-site.js";
+import { publicSuccessRoute } from "./receipt-sites.js";
 import { statusText } from "./status-catalog.js";
+import { savedReceiptJob } from "./receipt-context.js";
 
 export async function readBrowserErrorObservation(tab) {
   if (
@@ -97,6 +99,12 @@ export function observePanelPage(expectedUrl, kind, authModal) {
 
 export async function readPanelPageObservation(tab) {
   if (tab.status === "loading" || tab.discarded) return null;
+  if (publicSuccessRoute(tab.url)) {
+    if (!(await savedReceiptJob(tab.id, tab.url).catch(() => null)))
+      return null;
+    const phase = "previously-confirmed";
+    return { phase, text: statusText(phase) };
+  }
   const kind = pageKind(tab.url);
   if (!kind) return null;
   try {

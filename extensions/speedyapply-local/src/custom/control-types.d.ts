@@ -5,6 +5,8 @@ export interface ControlAnswerSpec {
   answer?: string;
   query?: string;
   queries?: string[];
+  /** Let the chooser use the first discovered catalog if no label is exact. */
+  stopOnCandidates?: boolean;
   append?: boolean;
   /** Rank new answers by this spec, but accept an existing committed choice. */
   preferenceOnly?: boolean;

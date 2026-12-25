@@ -311,7 +311,7 @@ export async function jobsOpenApplication(
         if (blocked()) return { cookie: true };
         if (entry.frame && jobsStepControl(entry.frame))
           return { delegated: true };
-        if (chooser && i === 0) {
+        if (chooser && i === 0 && entry.resumeMethod !== false) {
           const choice = resumeChoice(entry.resumeMethod);
           if (choice) return { choice };
           if (!steps.length && document.readyState === "complete")

@@ -70,6 +70,11 @@ const structure = {
     submit:
       'button[ng-click="apply()"], form[ng-submit="apply()"] .apply-button button[type="submit"]',
   },
+  citadel: {
+    root: 'article[data-career-details-header] > form[data-job-application-form]:has(input[name="firstName"]):has(input[name="email"])',
+    start: 'article[data-career-details-header] button[type="button"][data-button]',
+    submit: 'form[data-job-application-form] button[type="submit"][data-button]',
+  },
   comeet: {
     confirmation:
       '#jobFormDiv [role="alert"] > p[ng-show="!state.currentError.displayMessage"]:not(.ng-hide)',
@@ -85,6 +90,8 @@ const structure = {
     next: "button[test-id='application-next-step']",
     submit: "button[test-id='application-submit']",
     reviewXPath: "//button[@test-id='application-submit']",
+    acknowledgement:
+      'input[type="checkbox"][test-id="user-acknowledged-checkbox"]',
   },
   dover: {
     confirmation: "//div[contains(text(),'Thanks for applying!')]",
@@ -277,7 +284,7 @@ const structure = {
   },
   workable: {
     confirmation: '[data-ui="successful-submit"]',
-    rootXPath: "//form[@data-ui='application-form']",
+    root: 'form[data-ui="application-form"]',
     submit: "[data-ui='apply-button']:not([disabled])",
   },
   workday: {

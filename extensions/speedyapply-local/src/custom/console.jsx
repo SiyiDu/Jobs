@@ -529,7 +529,6 @@ function PageCard({
   drafts,
   setDrafts,
   focusIntent,
-  onConfirmed,
   onDeferred,
 }) {
   const [active, setActive] = useState(
@@ -715,7 +714,6 @@ function PageCard({
       });
       if (result?.ok) {
         notify(`已确认「${pageTitle(row)}」，网页继续处理。`);
-        onConfirmed(row.tabId);
       } else
         notify(
           result?.added > 0
@@ -1092,7 +1090,11 @@ export function ConsoleApp() {
   // The selected page as last seen, shown while a reload clears its records.
   const lastRow = useRef(null);
   const controller = useMemo(
-    () => createConsoleController(chrome, (next) => setState(next)),
+    () =>
+      createConsoleController(chrome, setState, (next) => {
+        focusIntent.current = true;
+        setSelected(next.tabId);
+      }),
     [],
   );
   useEffect(() => {
@@ -1143,6 +1145,7 @@ export function ConsoleApp() {
     if (!error) noticeTimer.current = setTimeout(() => setNotice(null), 6000);
   };
   const open = (tabId) => {
+    controller.cancelSwitch();
     if (tabId === selected) return;
     focusIntent.current = true;
     setSelected(tabId);
@@ -1285,7 +1288,8 @@ export function ConsoleApp() {
           <EmptyState.Header>
             <EmptyState.Title>还没有打开的投递页面</EmptyState.Title>
             <EmptyState.Description>
-              打开岗位申请页后，这里会按页面列出需要你回答的问题；答完一页会自动进入下一页。
+              打开岗位申请页后，这里会按页面列出需要你回答的问题。可在「设置 →
+              页面流程」开启答完自动切换申请。
             </EmptyState.Description>
           </EmptyState.Header>
         </EmptyState>
@@ -1307,10 +1311,6 @@ export function ConsoleApp() {
                 onDeferred={(next) => {
                   if (next) open(next.tabId);
                   else notify("已搁置，暂无其他可快速处理的页面");
-                }}
-                onConfirmed={(tabId) => {
-                  const next = nextQuickPage(rows, tabId);
-                  if (next) open(next.tabId);
                 }}
               />
             ) : selected != null ? (

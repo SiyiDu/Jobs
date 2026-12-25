@@ -1,10 +1,40 @@
 import { avatureFolderPage } from "./avature-site.js";
+import { JobsRequests } from "./sync-requests.js";
 import {
+  publicSuccessRoute,
+  receiptJobUrl,
   receiptPosting,
   receiptScope,
   sameReceiptPosting,
 } from "./receipt-sites.js";
 export const receiptContextKey = (tabId) => "jobsReceiptContext:" + tabId;
+
+// A public result component can render on a direct visit. Restore an existing
+// confirmation only for its exact posting and a still-visible result. This
+// lookup never creates an application or a new receipt.
+export async function savedReceiptJob(tabId, url, documentId = undefined) {
+  if (!publicSuccessRoute(url)) return null;
+  const jobUrl = receiptJobUrl(url);
+  if (!jobUrl) return null;
+  const check = () =>
+    chrome.tabs.sendMessage(
+      tabId,
+      { type: "jobs:submitted-notice-check", jobUrl },
+      documentId ? { documentId } : { frameId: 0 },
+    );
+  if ((await check())?.url !== url) return null;
+  const result = await JobsRequests.resolveJob(jobUrl);
+  if (result?.application?.confirmed !== true) return null;
+  if ((await check())?.url !== url) return null;
+  const tab = await chrome.tabs.get(tabId);
+  return tab.url === url &&
+    !tab.pendingUrl &&
+    tab.status !== "loading" &&
+    !tab.discarded
+    ? jobUrl
+    : null;
+}
+
 // A form may take hours; the submit attempt itself still expires in 30 minutes.
 export async function receiptContext(tabId, url) {
   const scope = receiptScope(url);
