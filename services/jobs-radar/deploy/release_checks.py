@@ -120,10 +120,13 @@ def run_checks(root, commit, source_hash, folder, stage_vendor, previous=None, i
     # Install only inside this generated checkout. No credentials are forwarded;
     # the licensed package is the existing integrity-checked local tarball.
     def install(relative):
-        run([npm, 'ci', '--no-audit', '--no-fund'], workspace / relative,
+        # HTTP, snapshot and corpus fixtures exercise the real client. They
+        # need its JS runtime, not the extension UI, compiler or packaging.
+        mode = '--omit=dev' if relative == INPUTS[1] else '--include=dev'
+        run([npm, 'ci', mode, '--no-audit', '--no-fund'], workspace / relative,
             'dependencies-' + Path(relative).name)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        list(pool.map(install, ('services/jobs-radar/web', 'extensions/speedyapply-local')))
+        list(pool.map(install, ('services/jobs-radar/web', INPUTS[1])))
     local_python = root / INPUTS[0] / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     python = os.environ.get('JOBS_BUILD_PYTHON') or (str(local_python) if local_python.is_file() else sys.executable)
     run([python, '-m', 'ruff', 'check', '.'], service, 'service-lint')

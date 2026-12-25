@@ -16,10 +16,15 @@ def components(paths):
             continue
         if path.endswith('.md') or path.startswith('.github/') or path == '.gitignore':
             continue
+        if path in {'scripts/setup.mjs', 'package.json'}:
+            # Local environment tooling changes don't ship in server artifacts.
+            continue
         if path.startswith('extensions/speedyapply-local/'):
             selected.add('extension')
         elif path.startswith('services/jobs-radar/'):
             rel = path.removeprefix('services/jobs-radar/')
+            if rel in {'deploy/vendor_dependency.mjs', 'deploy/check_clients.mjs'}:
+                return ALL
             if rel.startswith(('contracts/', 'scripts/', 'config/')) or rel.endswith('.json') and (
                     rel.startswith('jobs_radar/') or rel.startswith('web/package')):
                 return ALL

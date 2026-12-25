@@ -1,0 +1,9 @@
+{
+  "name": "jobs-workspace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "update": "node scripts/setup.mjs"
+  }
+}

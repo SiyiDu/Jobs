@@ -30,6 +30,7 @@ def test_receipt_exists_only_after_all_checks_on_unchanged_committed_inputs(tmp_
             return subprocess.run(args, capture_output=True, text=True, **kwargs)
         calls.append(args)
         if args[1] == 'ci':
+            assert ('--omit=dev' in args) == (kwargs['cwd'].name == 'speedyapply-local')
             installing.wait()
             failed = kwargs['cwd'].name == fault
             return subprocess.CompletedProcess(args, 1 if failed else 0, 'synthetic install', '')

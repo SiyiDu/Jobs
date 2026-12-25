@@ -5,3 +5,5 @@ __pycache__/
 .pytest_cache/
 .env
 *.sqlite*
+
+/jobs_radar.egg-info/

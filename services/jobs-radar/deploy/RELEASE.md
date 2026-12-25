@@ -112,20 +112,21 @@ metadata.
 
 ## GitHub Actions
 
-Public pushes and pull requests run the credential-free checks in
-[checks.yml](../../../.github/workflows/checks.yml). The private build checks public main hourly. [Changed paths](build_scope.py)
-select the extension, service or website. Shared inputs trigger all three.
-Manual **Trusted Jobs build** uses the same scope unless **full** is selected.
-Run focused extension tests separately. Use `npm run build` to rebuild the local Chrome directory. The private
-extension job runs the build only, checks the manifest identity, version,
-referenced files and ZIP integrity, and publishes the archive with a checksum.
-This also applies to full builds. Service and website jobs retain their checks.
-Repeating a scoped run for a published
-revision skips it. A completed candidate is immutable. Use the latest release containing
-the desired asset. A service image includes its website. A separate `web.tar`
-allows a compatible website-only upgrade without Docker. The licensed package
-stays in a private Release and must match both lockfiles. Optional local corpus
-coverage remains separate.
+Public pushes and pull requests run [credential-free checks](../../../.github/workflows/checks.yml).
+**Trusted Jobs build** checks public main on an hourly schedule or on demand.
+Each component compares its own last published revision against main using
+[changed paths](build_scope.py). A failed component stays eligible on the
+next run. Shared inputs select all affected components. Use **full** to
+fill in missing packages for the current revision and check a clean
+Windows setup and update. Existing candidates are immutable.
+
+Each successful job gets a separate private Release tagged `jobs-<sha>-<component>`
+with SHA256SUMS. A service image includes its website. A separate `web.tar`
+allows a compatible website-only upgrade without Docker. The extension
+job exports regular files to a temporary directory, validates the manifest
+and referenced assets, and tests the ZIP. Local Chrome still uses live links.
+Run focused extension tests separately. Keep the licensed input in a private
+Release and match both npm lockfiles. Optional local corpus coverage remains separate.
 
 **Manual Jobs release** runs only on a personal dispatch on private main.
 Select the full current main SHA and component. Default `verify` validates

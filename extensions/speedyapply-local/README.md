@@ -6,7 +6,7 @@ Manifest V3 扩展。各 ATS 适配器共用页面流程、控件和答案规则
 
 **改字段、控件、平台适配器或后台逻辑**，在主工作区改完保存，等当前表单处理完后，在 Chrome 扩展管理页点一次「重新加载」。不用跑 npm、构建或全量测试。在新页面确认改动，别为了验证刷新正在填写的表单。
 
-首次安装时准备好[私有依赖包](../../README.md#恢复开发环境)，在本目录运行 `npm ci` 和 `npm run build`，在 Chrome 加载已解压的 `dist/`，再通过网站配对。依赖变化时重新安装依赖并运行一次 `npm run build`。改 UI、清单、匹配域名、[启动脚本](src/startup/) 或移动仓库后，再运行一次 `npm run build` 并重载。
+首次安装按[根目录说明](../../README.md)执行 `npm run setup -- --extension-only`。在 Chrome 加载已解压的 `dist/`，再通过网站配对。拉取代码后在仓库根目录运行 `npm run update -- --extension-only`。需要手动重建 UI、清单、匹配域名或启动脚本时，在插件目录运行 `npm run build`。移动仓库后重新运行 setup，并检查 Chrome 指向的目录。
 
 本地 `dist/` 直接链接到当前工作区的 `source/`、`src/custom/` 和共享契约目录。只在源码里改，不要手改或分发 `dist/`。UI 构建直接写入现有目录。
 

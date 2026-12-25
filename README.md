@@ -16,12 +16,30 @@ Jobs 汇集岗位、管理 Profile 和投递记录。浏览器插件负责识别
 
 接口参数、邮件同步和断线恢复见 [MCP 速查](services/jobs-radar/README.md#mcp-reference)。当前可用操作以会话实际公布的工具为准。本地 `notes/open-items.md` 记录未解决问题，历史证据按需查阅。
 
+## 第一次在 Mac 或 Windows 上开发
+
+安装 Git、GitHub CLI、Node.js 24 和 Python 3.12。用有权访问私有构建仓库的 GitHub 账号登录。在 Windows PowerShell 中可以直接用 `npm.cmd`。
+
+```sh
+gh auth login
+gh repo clone SiyiDu/Jobs
+cd Jobs
+npm run setup
+```
+
+脚本从私有 Release 恢复缺失的 UI Pro 安装包，核对网站和扩展两份锁文件，安装依赖，生成共享契约，构建插件和网站，并准备后端的 `.venv`。只做插件时可用 `npm run setup -- --extension-only`，无需 Python。首次在 Chrome 加载已解压的 `extensions/speedyapply-local/dist/` 并通过网站配对。账号授权、私有配置和数据独立于开发环境，切勿复制浏览器目录。
+
+## 换电脑或拉取更新
+
+```sh
+git pull --ff-only
+npm run update
+```
+
+等待 pull 成功后再执行 update。两个 npm 命令共用同一套检查，跳过没有变化的安装和构建。只更新插件时加 `-- --extension-only`。它们不拉取代码、不重载 Chrome、不发布。日常改字段、控件和适配器继续直接改源码，等正在填的表单安全后重载扩展即可。UI、依赖或清单变更后先执行 update。跨电脑前将需要同步的改动推到相应分支。
+
+如果私有包校验失败，先核对 GitHub 账号、Release 版本和本机文件。脚本不会覆盖已有的异常文件。授权源码和归档都留在 Git 之外。需要新版本时依照 `Agile-Avocation/herouipro-v3` 构建说明，用 `npm pack --ignore-scripts` 打包，更新私有 Release、安装包引用和两份锁文件。
+
 ## 云端构建
 
-推送后自动运行公开检查。私有库的定时和手动构建默认都按主分支改动选择组件。扩展测试在本地按改动单独运行。只改扩展时，私有构建只打包、校验并分发扩展。需要完整构建时在手动入口勾选 `full`。正式发布只由本人在私有库手动选择 `activate`，默认 `verify` 仅校验。按[发布契约](services/jobs-radar/deploy/RELEASE.md#github-actions)核对产物并按需发布。两台电脑可从同一私有 Release 下载 `extension.zip` 并核对 `SHA256SUMS`，再解压至各自的固定安装目录。保留旧目录用于回退，结束当前填写后再重载。版本包不含登录态、个人配置或投递记录。
-
-## 恢复开发环境
-
-用所需的 Git 提交恢复源码，分别恢复私有配置、密钥、数据库和本地依赖包。服务器 Profile 是个人资料与投递附件的来源。已有安装使用固定的 `extensions/speedyapply-local/dist/`，开发测试使用独立浏览器配置。
-
-网站和扩展的 npm 锁文件指向同一份私有归档，位于 `services/jobs-radar/web/vendor/`。缺少归档时按授权仓库 `Agile-Avocation/herouipro-v3` 的构建流程生成 `@agile-avocation/ui-pro`，用 `npm pack --ignore-scripts` 打包并核对两份锁文件。组件文档中的 `@heroui-pro/react` 对应这个本地包，开源组件继续使用 `@heroui/react` 和 `@heroui/styles`。
+推送后自动运行公开检查。私有仓库的 **Trusted Jobs build** 定时检查主分支，也可以直接运行 `gh workflow run build.yml -R SiyiDu/Jobs-build-inputs`。各组件分别构建并发布私有候选包。选择 `full` 补齐当前提交缺少的组件并验证 Windows 初始化。正式发布只由本人在 **Manual Jobs release** 手动选择 `activate`，默认 `verify` 仅校验。日常云端发布无需在本机保存服务器密钥。详见[发布契约](services/jobs-radar/deploy/RELEASE.md#github-actions)。
