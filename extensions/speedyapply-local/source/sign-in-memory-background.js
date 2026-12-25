@@ -16,6 +16,7 @@ export function signInMemory() {
   return (memory ||= createSignInMemory({
     local: chrome.storage.local,
     session: applicationStorage,
+    prompts: chrome.storage.session,
     context: async (sender) => {
       const run = await accountRun(sender);
       const bound = ultiproHostedOrigin(sender.url)

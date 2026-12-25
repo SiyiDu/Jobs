@@ -1,3 +1,5 @@
+import { initializeAccountSync } from "../../src/custom/account-sync.js";
+import { syncState } from "../../src/custom/sync-state.js";
 import "../../src/custom/draft-background.js";
 import { initializeAutoCloseBackground } from "../../src/custom/auto-close-background.js";
 import "../../src/custom/posting-probe-background.js";
@@ -35,6 +37,7 @@ initializeApplicationRuns();
 initializeSignInMemory();
 initializeAvailabilityRedirects();
 initializeSync();
+initializeAccountSync(syncState);
 initializeManagementSync();
 initializeTabProfiles();
 initializeJobGroups();

@@ -1,5 +1,4 @@
-// Account credentials stay in this browser. Never send them to management,
-// diagnostics, Profiles or runtime messages from the settings UI.
+// The account vault has its own device grant. Profiles and diagnostics never receive credentials.
 const pending = new WeakMap();
 export async function clearSignInRecords(runtime) {
   const result = await runtime.sendMessage({
@@ -7,7 +6,7 @@ export async function clearSignInRecords(runtime) {
   });
   if (result?.error || !result?.ok) throw Error("清除失败，请重试。");
 }
-async function accountOperation(storage, operation) {
+export async function accountOperation(storage, operation) {
   // Serialize the whole read/modify/write, including reads after reopening.
   // Web Locks coordinate separate popup contexts; the local queue also supports
   // hosts without that API. It contains promises, never credential copies.

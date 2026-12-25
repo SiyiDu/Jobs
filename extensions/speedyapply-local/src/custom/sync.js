@@ -760,9 +760,27 @@ export function initializeSync() {
         return {
           deviceId: state.deviceId,
           extensionId: chrome.runtime.id,
+          accountsConnected: !!state.accountToken,
           ...publicStatus(state),
         };
       });
+    if (msg.type === "jobs:sync-accounts") {
+      return serial(async () => {
+        const state = await read();
+        if (
+          !state.token ||
+          !state.profileToken ||
+          state.disabled ||
+          state.deviceId !== msg.deviceId ||
+          typeof msg.token !== "string" ||
+          !/^[A-Za-z0-9_-]{64}$/.test(msg.token)
+        )
+          throw Error("Invalid account grant");
+        state.accountToken = msg.token;
+        await write(state);
+        return { ok: true };
+      });
+    }
     if (msg.type === "jobs:sync-connect") {
       if (
         typeof msg.token !== "string" ||
@@ -796,6 +814,7 @@ export function initializeSync() {
             JobsDocumentStore?.pendingSnapshot,
           );
           delete state.profileToken;
+          delete state.accountToken;
         }
         state.token = msg.token;
         if (profileToken) state.profileToken = profileToken;
@@ -820,6 +839,7 @@ export function initializeSync() {
         );
         delete state.token;
         delete state.profileToken;
+        delete state.accountToken;
         state.disabled = true;
         await write(state);
       });
@@ -866,6 +886,7 @@ export function initializeSync() {
       ![
         "jobs:sync-status",
         "jobs:sync-pair-info",
+        "jobs:sync-accounts",
         "jobs:sync-connect",
         "jobs:sync-disconnect",
       ].includes(msg?.type)

@@ -156,6 +156,7 @@ function installSiteBridge() {
     attributeFilter: ["href", "data-jobs-id", "data-jobs-kind"],
   });
   async function connect(force = false) {
+    if (["/login", "/consent"].includes(location.pathname)) return;
     if (disconnecting) return disconnecting;
     if (connecting) return connecting;
     connecting = (async () => {
@@ -187,6 +188,33 @@ function installSiteBridge() {
           profileToken: data.profile_token,
         });
         if (!result.ok) throw Error(result.error || "插件连接失败");
+      }
+      if (info.accountsConnected === false && (!info.disabled || force)) {
+        // An old server or a logged-out browser must not break Profile sync.
+        try {
+          const grant = await fetch(ORIGIN + "/api/extension/accounts/grant", {
+            method: "POST",
+            credentials: "same-origin",
+            redirect: "error",
+            headers: {
+              ...CLIENT_PROTOCOL_HEADERS,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              device_id: info.deviceId,
+              extension_id: info.extensionId,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (grant.ok)
+            await send({
+              type: "jobs:sync-accounts",
+              deviceId: info.deviceId,
+              token: (await grant.json()).account_token,
+            });
+        } catch {
+          /* Retry on the next signed-in visit. */
+        }
       }
       publish(await send({ type: "jobs:sync-status" }));
     })()

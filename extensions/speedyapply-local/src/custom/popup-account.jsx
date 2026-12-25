@@ -1,3 +1,4 @@
+import { AccountSyncState } from "./account-prompt.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Input, Label, TextField } from "@heroui/react";
 import {
@@ -82,14 +83,19 @@ function AccountForm({ open }) {
     }
   }
   async function clearRecords() {
-    if (saving.current) return;
+    if (
+      saving.current ||
+      !window.confirm(
+        "清除所有已连接设备的网站登录选择和单独保存的密码？默认账号会保留。",
+      )
+    )
+      return;
     saving.current = true;
     setBusy(true);
     setError(false);
     try {
       await clearSignInRecords(chrome.runtime);
-      if (mounted.current)
-        setMessage("自动登录记录已清除；默认邮箱和密码保留。");
+      if (mounted.current) setMessage("网站记录已清除，默认邮箱和密码已保留。");
     } catch {
       if (mounted.current) {
         setError(true);
@@ -104,8 +110,10 @@ function AccountForm({ open }) {
   return (
     <form id="jobs-account-form" className="popup-section" onSubmit={save}>
       <p className="popup-hint">
-        用同一个默认密码填写支持的网站。按档案和网站记住是否可以自动登录，仅保存在当前浏览器。
+        新网站使用默认密码。单独保存的密码按网站和邮箱区分，连接后通过 Jobs
+        服务器加密存储并同步。
       </p>
+      <AccountSyncState />
       {draft && (
         <>
           <Checkbox

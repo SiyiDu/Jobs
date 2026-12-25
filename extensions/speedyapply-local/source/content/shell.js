@@ -1,3 +1,5 @@
+import { readLocalAccount } from "../../src/custom/account-book.js";
+import { watchAccountSuccess } from "../../src/custom/account-success.js";
 import { statusMessages } from "./status-messages.js";
 import {
   bamboohrCareersList,
@@ -866,10 +868,13 @@ export async function startPage(
     if (route.id === "workday" && config.autofillSettings?.autoClickNextPage)
       JobsAppliedStatus?.followWorkday?.(context.signal);
     const localAccount = config.accountSettings?.canReadLocal
-      ? /** @type {{autofillAccount?:{accountPassword?:string,accountVersion?:number}}} */ (
-          await chrome.storage.local.get("autofillAccount")
-        ).autofillAccount
+      ? await readLocalAccount(
+          chrome.storage.local,
+          config.accountSettings.siteKey,
+        )
       : undefined;
+    if (config.accountSettings?.watchLogin)
+      watchAccountSuccess(context.signal);
     const options = {
       ctx: context,
       setMessage: present,

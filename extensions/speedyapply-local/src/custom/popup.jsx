@@ -17,6 +17,7 @@ import { createPopupJob } from "./popup-job.js";
 import { PanelProgress } from "./panel-progress.jsx";
 import { queueGroup } from "./console-model.js";
 import { OtherPages } from "./panel-pages.jsx";
+import { AccountSavePrompt } from "./account-prompt.jsx";
 import { PopupAccount } from "./popup-account.jsx";
 import { GmailSettings } from "./gmail-settings.jsx";
 
@@ -146,7 +147,7 @@ export function Popup() {
                 >
                   {/* Grouped by purpose: act on this page, change a setting,
                       look something up. Settings that sync live on the website;
-                      account settings stay in this browser. */}
+                      account settings use a separate device grant. */}
                   <Dropdown.Section>
                     <Header>本页</Header>
                     <Dropdown.Item
@@ -203,6 +204,7 @@ export function Popup() {
           </Tooltip>
         </div>
       </header>
+      {!agent && <AccountSavePrompt tabId={panel?.tabId} />}
       <PanelProgress
         onState={setPanel}
         pages={pages}

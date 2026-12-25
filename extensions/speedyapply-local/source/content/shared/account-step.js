@@ -1,3 +1,4 @@
+import { manualCandidate } from "../../../src/custom/account-success.js";
 import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -134,6 +135,7 @@ export async function runAccountStep({
     // Send during capture, before the site's handler can replace this form.
     void memory(action, data).catch(() => {});
   };
+  const editedPasswords = new WeakSet();
   if (enrolled)
     observeAccount(currentFields, {
       live,
@@ -151,14 +153,24 @@ export async function runAccountStep({
           kind,
           node: jobsStepControl(control),
         })),
-      pressed: () =>
-        human("submitted", {
-          kind,
-          mode: defaultCredentials() ? "default" : "own",
-        }),
+      pressed: () => {
+        const mode = defaultCredentials() ? "default" : "own";
+        const candidate =
+          mode === "own" && own
+            ? manualCandidate(
+                currentFields(),
+                editedPasswords,
+                email,
+                password,
+                ctx?.signal,
+              )
+            : undefined;
+        human("submitted", { kind, mode, ...(candidate ? { candidate } : {}) });
+      },
       edited: ({ owned, node }) => {
         // A refill with the default credential changes nothing.
         if (holdsDefault(node)) return;
+        if (node.type === "password") editedPasswords.add(node);
         own = true;
         human("edit", { owned });
         report("own-credentials", { ownCredentials: true });

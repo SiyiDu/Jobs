@@ -37,6 +37,7 @@ export interface SyncState {
   }>;
   token?: string;
   profileToken?: string;
+  accountToken?: string;
   disabled?: boolean;
   connected?: boolean;
   privateDeviceId?: string;

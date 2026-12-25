@@ -1,7 +1,8 @@
 import { autoCloseApplication } from "../src/custom/auto-close-background.js";
 import { embeddedPosting } from "../src/custom/embedded-posting.js";
 import { applicationSender } from "../src/custom/application-sender.js";
-import { signInPlatform } from "../src/custom/sign-in-scope.js";
+import { siteKey, promptKey } from "../src/custom/account-book.js";
+import { signInScope, signInPlatform } from "../src/custom/sign-in-scope.js";
 import { avatureAccountPage } from "../src/custom/avature-site.js";
 import { icimsFormJobUrl } from "../src/custom/public-job-url.js";
 import { icimsIformStep } from "../src/custom/icims-progress.js";
@@ -209,6 +210,12 @@ export async function handle(message, sender) {
       useProfileEmail && bound?.profile
         ? bound.profile.contactData.email
         : account?.accountEmail || "";
+    const prompt =
+      accountAllowed && chrome.storage.session?.get
+        ? /** @type {{expires:number,ready:boolean}} */ (
+            (await chrome.storage.session.get(promptKey(id)))[promptKey(id)]
+          )
+        : undefined;
     return {
       ...effectiveAutofillSettings(data),
       hasProfile: !!bound,
@@ -217,6 +224,17 @@ export async function handle(message, sender) {
         accountEmail: emailAllowed ? accountEmail : "",
         useProfileEmail: emailAllowed && useProfileEmail,
         canReadLocal: accountAllowed,
+        ...(prompt && !prompt.ready && prompt.expires > Date.now()
+          ? { watchLogin: true }
+          : {}),
+        ...(accountAllowed && accountEmail
+          ? {
+              siteKey: siteKey(
+                signInScope(hostedSource || sender.url),
+                accountEmail,
+              ),
+            }
+          : {}),
       },
     };
   }

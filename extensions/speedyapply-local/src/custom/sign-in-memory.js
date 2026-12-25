@@ -1,3 +1,10 @@
+import {
+  bookKey,
+  siteKey,
+  promptKey,
+  rememberChoice,
+  clearBook,
+} from "./account-book.js";
 import { registrationRoute } from "./successfactors-entry.js";
 import {
   icimsPasswordPage,
@@ -25,7 +32,12 @@ const humanActions = new Set([
 ]);
 // Person actions and a claimed automatic registration press remember account
 // choice, never authentication success. Claims alone do not teach a choice.
-export function createSignInMemory({ local, session, context }) {
+export function createSignInMemory({
+  local,
+  session,
+  context,
+  prompts = undefined,
+}) {
   let queue = Promise.resolve();
   let migrated = false;
   const serial = (run) => {
@@ -81,11 +93,48 @@ export function createSignInMemory({ local, session, context }) {
       scope && current.profileId
         ? prefix + JSON.stringify([current.profileId, scope])
         : null;
-    const saved = key ? (await local.get(key))[key] || {} : {};
+    let saved = key ? (await local.get(key))[key] || {} : {};
+    const shared = key && prompts && siteKey(scope, current.email);
+    const row = shared && (await local.get(bookKey))[bookKey]?.rows[shared];
     const version =
       current.version ??
       (await local.get("autofillAccount")).autofillAccount?.accountVersion ??
       0;
+    if (row) {
+      const entry = row.value;
+      saved = {
+        ...saved,
+        mode: entry?.mode === "saved" ? "default" : entry?.mode || "unknown",
+        email: current.email,
+        version,
+        provider: entry?.provider || "",
+      };
+    }
+    const promptId = prompts && sender.tab && promptKey(sender.tab.id);
+    if (action === "authenticated") {
+      if (
+        !promptId ||
+        !shared ||
+        !current.active ||
+        current.actor?.mode !== "person" ||
+        sender.frameId !== 0
+      )
+        return { ok: false };
+      const pending = (await prompts.get(promptId))[promptId];
+      if (
+        !pending ||
+        pending.key !== shared ||
+        pending.run !== current.applicationId ||
+        pending.profile !== current.profileId ||
+        pending.epoch !== current.actor.epoch ||
+        pending.expires <= Date.now() ||
+        pending.origin !== new URL(sender.url).origin
+      )
+        return { ok: false };
+      if (!pending.ready)
+        await prompts.set({ [promptId]: { ...pending, ready: true } });
+      return { ok: true };
+    }
     const mode =
       saved.mode === "own"
         ? "own"
@@ -297,6 +346,41 @@ export function createSignInMemory({ local, session, context }) {
     if (remember) {
       next.revision = (saved.revision || 0) + 1;
       await local.set({ [key]: next });
+      if (shared && (row || (await local.get(bookKey))[bookKey]?.imported))
+        await rememberChoice(local, shared, next, action);
+    }
+    if (
+      promptId &&
+      ["submitted", "edit", "reset", "provider", "switch", "pressed"].includes(
+        action,
+      )
+    ) {
+      await prompts.remove(promptId);
+      if (
+        action === "submitted" &&
+        options.mode === "own" &&
+        shared &&
+        sender.frameId === 0 &&
+        options.email === current.email &&
+        options.version === version &&
+        typeof options.candidate === "string" &&
+        /^[0-9a-f-]{36}$/.test(options.candidate)
+      ) {
+        const currentRow = (await local.get(bookKey))[bookKey]?.rows[shared];
+        await prompts.set({
+          [promptId]: {
+            key: shared,
+            id: options.candidate,
+            run: current.applicationId,
+            origin: new URL(sender.url).origin,
+            profile: current.profileId,
+            documentId: sender.documentId,
+            epoch: current.actor.epoch,
+            revision: currentRow?.pending || currentRow?.version || 0,
+            expires: Date.now() + 300000,
+          },
+        });
+      }
     }
     flow = change.next;
     await session.set({ [runKey]: flow });
@@ -324,6 +408,14 @@ export function createSignInMemory({ local, session, context }) {
           ),
         );
         await clearSignInAttempts(session);
+        if (prompts) {
+          await prompts.remove(
+            (await keys(prompts)).filter((key) =>
+              key.startsWith("jobsAccountPrompt:"),
+            ),
+          );
+          await clearBook(local);
+        }
         return { ok: true };
       }),
   };
