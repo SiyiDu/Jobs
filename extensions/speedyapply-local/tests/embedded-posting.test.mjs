@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { JobsJobMatch } from "../src/custom/job-match.js";
-import { embeddedPosting } from "../src/custom/embedded-posting.js";
+import {
+  conflictingFramePosting,
+  embeddedPosting,
+} from "../src/custom/embedded-posting.js";
 
 const url = "https://www.comeet.co/jobs/01.ABC/12.DEF/apply";
 const sourceUrl = "https://example.com/job?uid=99.AAA&uid=12.DEF";
@@ -22,6 +25,18 @@ const frames = [
     url: url.replace("/apply", "/social"),
   },
 ];
+
+test("frame checks compare posting IDs and keep unlabelled wrappers and valid alternatives", () => {
+  assert.equal(conflictingFramePosting(sourceUrl, url), false);
+  assert.equal(conflictingFramePosting("https://example.com/jobs", url), false);
+  assert.equal(
+    conflictingFramePosting("https://example.com/job?uid=99.AAA", url),
+    true,
+  );
+  const top = "https://fixture.icims.com/jobs/123/engineer";
+  assert.equal(conflictingFramePosting(top, top + "/apply"), false);
+  assert.equal(conflictingFramePosting(top, top.replace("123", "456")), true);
+});
 
 test("only the current unique embedded posting can attest its listed parent", async (t) => {
   let current = structuredClone(frames);

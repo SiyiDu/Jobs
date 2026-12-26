@@ -298,6 +298,52 @@ for (const [fromJobs, autoStart, automatic] of [
   });
 }
 
+for (const instantBack of [false, true]) {
+  test(`a posting switch cancels delayed steps until Start (${instantBack ? "immediate Back" : "new form"})`, async (t) => {
+    const url = "https://www.tesla.com/careers/search/job/apply/123";
+    let started = false;
+    let changed = false;
+    const { w, sent, command } = fixture(t, {
+      url,
+      initialRun: "started",
+      fromJobs: false,
+      setup(w) {
+        if (instantBack)
+          Object.defineProperty(w, "navigation", {
+            value: new w.EventTarget(),
+          });
+        const send = w.chrome.runtime.sendMessage;
+        w.chrome.runtime.sendMessage = async (message) => {
+          if (message.type === "jobs:application-run" && changed) {
+            if (message.action === "read" && !started)
+              return { data: { state: "", fromJobs: false } };
+            if (message.action === "start") started = true;
+          }
+          return send(message);
+        };
+      },
+    });
+    const seen = (type) => sent.some((m) => m.type === type);
+    await t.waitFor(() => assert(seen("jobs:control-register")));
+    changed = true;
+    w.history.replaceState({}, "", url.replace("123", "456"));
+    if (instantBack) {
+      // Both URL changes precede the DOM observer's first notification.
+      w.navigation.dispatchEvent(new w.Event("currententrychange"));
+      w.history.replaceState({}, "", url);
+      w.navigation.dispatchEvent(new w.Event("currententrychange"));
+    }
+    w.document.body.innerHTML =
+      '<form><section id="step--personal"><input name="personal.email" type="email"></section></form>';
+    await t.waitFor(() =>
+      assert(sent.some((m) => m.phase === "ready-to-start")),
+    );
+    assert(!seen("jobs:tab-profile"));
+    assert.equal((await command("start")).ok, true);
+    await t.waitFor(() => assert(seen("jobs:tab-profile")));
+  });
+}
+
 test("queued account page reads no password and writes no credential fields", async (t) => {
   const h = fixture(t, {
     url: "https://example.wd5.myworkdayjobs.com/en-US/careers/job/Remote/Engineer_R1/apply/applyManually",

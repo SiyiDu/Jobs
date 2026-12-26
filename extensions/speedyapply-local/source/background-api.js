@@ -1,5 +1,8 @@
 import { autoCloseApplication } from "../src/custom/auto-close-background.js";
-import { embeddedPosting } from "../src/custom/embedded-posting.js";
+import {
+  conflictingFramePosting,
+  embeddedPosting,
+} from "../src/custom/embedded-posting.js";
 import { applicationSender } from "../src/custom/application-sender.js";
 import { siteKey, promptKey } from "../src/custom/account-book.js";
 import { signInScope, signInPlatform } from "../src/custom/sign-in-scope.js";
@@ -101,10 +104,14 @@ export async function handle(message, sender) {
   if (message.type === "jobs:application-run") {
     const page = await chrome.tabs.get(id);
     if (
-      message.entryTarget &&
-      (sender.frameId !== 0 || sender.url !== page.url)
+      (message.entryTarget &&
+        (sender.frameId !== 0 || sender.url !== page.url)) ||
+      (message.documentUrl &&
+        message.documentUrl !== (sender.frameId > 0 ? sender.url : page.url))
     )
       throw Error("申请入口页面已改变");
+    if (sender.frameId > 0 && conflictingFramePosting(page.url, sender.url))
+      throw Error("内嵌申请表与当前岗位不一致");
     if (
       message.action === "enter" &&
       avatureCareerApplyLink(page.url, message.entryTarget)

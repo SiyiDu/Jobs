@@ -144,7 +144,7 @@ export function pinpointReceiptJobUrl(value) {
     : "";
 }
 
-function paylocityPosting(value) {
+export function paylocityPosting(value) {
   const url = parsed(value);
   if (url?.origin !== "https://recruiting.paylocity.com") return null;
   const match = url.pathname.match(

@@ -14,6 +14,42 @@ const worker = await fixtureSource(
   },
 );
 
+test("a reused frame cannot borrow the new posting's run, or start it from a stale page", async () => {
+  const { chrome, page } = panelWorker();
+  chrome.runtime.onConnect = event();
+  const api = vm.runInNewContext(worker, {
+    chrome,
+    URL,
+    crypto,
+    Date,
+    AbortSignal,
+    JobsTabProfiles: {},
+  });
+  const top = "https://careers.fixture.org/role?gh_jid=123";
+  const frame =
+    "https://job-boards.greenhouse.io/embed/job_app?for=fixture&token=123";
+  const read = (url) =>
+    api.handle(
+      { type: "jobs:application-run", action: "read", documentUrl: url },
+      { ...page, url, frameId: 1, documentId: "frame" },
+    );
+  page.tab.url = top;
+  await api.applicationRun(1, top, "start");
+  assert.equal((await read(frame)).state, "started");
+  page.tab.url = top.replace("123", "456");
+  await api.applicationRun(1, page.tab.url, "read");
+  await assert.rejects(
+    api.handle(
+      { type: "jobs:application-run", action: "start", documentUrl: top },
+      { ...page, url: top },
+    ),
+    /页面已改变/,
+  );
+  await api.applicationRun(1, page.tab.url, "start");
+  await assert.rejects(read(frame), /岗位/);
+  assert.equal((await read(frame.replace("123", "456"))).state, "started");
+});
+
 // Exercise both sides of the extension messages. Only the Chrome boundaries
 // are simulated. The observer, attribution, outbox, run and close checks run.
 async function resultPage(

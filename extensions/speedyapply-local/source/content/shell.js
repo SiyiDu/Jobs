@@ -37,6 +37,7 @@ import {
 import { isSignInPage } from "../../src/custom/sign-in-credit.js";
 import { pageProfileReader } from "./shared/profiles.js";
 import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
+import { switchedPosting } from "../../src/custom/application-scope.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
 import {
   ultiproAuthReferrer,
@@ -81,10 +82,19 @@ const terminalPhases = new Set([
 ]);
 export function lifecycle() {
   const controller = new AbortController();
+  const opened = location.href;
+  let checked = opened,
+    moved = false;
   const context = {
     signal: controller.signal,
     get isInvalid() {
-      return controller.signal.aborted;
+      // A site can replace its form synchronously before the observer runs.
+      if (controller.signal.aborted || moved) return true;
+      if (checked !== location.href) {
+        checked = location.href;
+        moved = switchedPosting(opened, checked);
+      }
+      return moved;
     },
     abort: (reason) => controller.abort(reason),
     addEventListener: (target, type, callback, options = {}) =>
@@ -623,8 +633,8 @@ async function send(message) {
 }
 // The first page can be a posting, account step or form. Only the launch
 // source and auto-start setting decide whether a new application starts.
-async function applicationState(config, entering) {
-  const message = { type: "jobs:application-run" };
+async function applicationState(config, entering, context) {
+  const message = { type: "jobs:application-run", documentUrl: location.href };
   const read = await send({
     ...message,
     action: "read",
@@ -635,7 +645,7 @@ async function applicationState(config, entering) {
         : "",
   });
   if (!read) throw Error("申请队列暂时不可用");
-  if (read.state) return read;
+  if (context.isInvalid || read.state) return read;
   if (!read?.fromJobs || config?.autofillSettings?.autoStart === false)
     return { state: "ready" };
   const started = await send({ ...message, action: "start" });
@@ -850,7 +860,7 @@ export async function startPage(
       state: run,
       entryAt,
       doverCompany,
-    } = await applicationState(config, entering);
+    } = await applicationState(config, entering, context);
     if (context.isInvalid) return true;
     context.run = run;
     if (context.announcedRun && context.announcedRun !== run) {
@@ -872,7 +882,12 @@ export async function startPage(
         return restart(true);
       if (!runActions[action]?.includes(run) || !restart)
         throw Error("当前操作不可用");
-      await send({ type: "jobs:application-run", action });
+      if (!context.isInvalid)
+        await send({
+          type: "jobs:application-run",
+          action,
+          documentUrl: location.href,
+        });
     });
     present.signInRetry(async () => {
       const result = await send({
@@ -1009,13 +1024,18 @@ export function watchPage() {
     }
   };
   const inspect = async (allowRetry = false) => {
-    if (context.isInvalid) return;
-    if (location.href !== url) {
+    if (context.signal.aborted) return;
+    if (location.href !== url || context.isInvalid) {
+      // Stop A's waiting callbacks before dispatching B's location event.
+      // The replacement page must read its own application state.
+      const switched = context.isInvalid;
+      if (switched) context.abort("posting changed");
       url = location.href;
       allowRetry = true;
       const event = new Event("jobs:locationchange");
       Object.assign(event, { newUrl: new URL(url) });
       window.dispatchEvent(event);
+      if (switched) return reconnect(false);
     }
     if (allowRetry) context.retryProfile?.();
     if (state === "ready") {
@@ -1035,7 +1055,9 @@ export function watchPage() {
   // A live hook may still be waiting for its first successful settings read.
   const reconnect = async (recover = true) => {
     if (context.isInvalid) {
+      context.abort("application-run");
       context = lifecycle();
+      url = location.href;
       automaticRetries = 0;
       recovery = recover;
       attach();
@@ -1125,8 +1147,14 @@ export function watchPage() {
     context.addEventListener(window, "hashchange", resume);
     context.addEventListener(window, "online", resume);
     context.addEventListener(window, "focus", resume);
-    if (window.navigation)
+    if (window.navigation) {
+      // Two replaceState calls can leave the original URL before a DOM
+      // observer or navigatesuccess gets to see the intervening posting.
+      context.addEventListener(window.navigation, "currententrychange", () => {
+        if (location.href !== url) void inspect();
+      });
       context.addEventListener(window.navigation, "navigatesuccess", resume);
+    }
     context.onInvalidated(() => {
       window.clearTimeout(retryTimer);
       retryTimer = undefined;

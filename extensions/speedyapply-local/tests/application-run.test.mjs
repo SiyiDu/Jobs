@@ -2,6 +2,7 @@ import { redirectedLaunchPosting } from "../src/custom/availability-context.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { switchedPosting } from "../src/custom/application-scope.js";
 import { JobsJobMatch } from "../src/custom/job-match.js";
 import {
   openJobsTab,
@@ -101,6 +102,124 @@ test("Apply and sign-in claims are atomic across frames and tabs, and identifica
     /Unknown/,
   );
   assert.deepEqual(await signInAttempt(login, "check"), { attempted: true });
+});
+
+test("the same employer may keep the step, never a different opening", async () => {
+  const { tabs } = sessionStorage();
+  const cases = [
+    ["https://jobs.jobvite.com/example/job/j123", "j123/apply"],
+    [
+      "https://www.nimbleway.com/open-position?uid=AB.123",
+      "?uid=ab.123&utm_source=board",
+    ],
+    [
+      "https://recruiting.paylocity.com/Recruiting/Jobs/Details/123",
+      "/Recruiting/Jobs/Apply/123",
+    ],
+    [
+      "https://careers.example.org/global/en/apply?jobSeqNo=T123",
+      "?jobSeqNo=T123&step=education",
+    ],
+    [
+      "https://recruiting2.ultipro.com/fixture/JobBoard/abc/OpportunityApply?opportunityId=123",
+      "#history",
+    ],
+    ["https://www.citadelsecurities.com/careers/details/role-123/", "#apply"],
+    [
+      "https://jobs.gusto.com/postings/example-123",
+      "example-123/applicants/new",
+    ],
+    ["https://jobs.polymer.co/example/123", "#apply"],
+    ["https://example.rippling-ats.com/job/123", "123/apply"],
+    ["https://careers.example.org/careers/job/123", "/careers/apply?pid=123"],
+    [
+      "https://workforcenow.adp.com/mascsr/default/recruitment.html?jobId=123",
+      "?jobId=123&step=address",
+    ],
+  ];
+  for (const [url, step] of cases) {
+    const form = new URL(step, url).href;
+    const next = form.replace("123", "456");
+    assert.equal(switchedPosting(url, form), false, form);
+    assert.equal(switchedPosting(form, next), true, next);
+    const read = (url, action = "read") => {
+      tabs.set(42, { id: 42, url });
+      return applicationRun(42, url, action);
+    };
+    assert.equal((await read(url, "start")).state, "started");
+    assert.equal((await read(form)).state, "started", form);
+    assert.equal((await read(next)).state, "", next);
+    assert.equal(
+      (await read(form)).state,
+      "",
+      "Back must not resurrect the old run",
+    );
+  }
+});
+
+test("a Jobs launch cannot move to another opening before the first read or on instant Back", async () => {
+  const { tabs } = sessionStorage();
+  const first = "https://jobs.jobvite.com/tenant/job/first/apply";
+  const other = first.replace("first", "second");
+  chrome.tabs.create = async () => ({ id: 9 });
+  await openJobsTab(1, first);
+  tabs.set(9, { id: 9, url: other });
+  assert.equal((await realApplicationRun(9, other, "read")).fromJobs, false);
+
+  await openJobsTab(1, first);
+  tabs.set(9, { id: 9, url: first });
+  assert.equal((await realApplicationRun(9, first, "read")).fromJobs, true);
+  await realApplicationRun(9, first, "start");
+  // tabs.onUpdated can deliver both events before the worker reads the tab.
+  const [, back] = await Promise.all([
+    realApplicationRun(9, other, "read"),
+    realApplicationRun(9, first, "read"),
+  ]);
+  assert.equal(back.state, "");
+  assert.equal(back.fromJobs, false);
+});
+
+test("starting on the sign-in page keeps the launch posting through the first redirect", async () => {
+  for (const same of [true, false]) {
+    const { tabs } = sessionStorage();
+    chrome.tabs.create = async () => ({ id: 1 });
+    await openJobsTab(1, posting);
+    tabs.set(1, { id: 1, url: login });
+    assert.equal((await applicationRun(1, login, "read")).fromJobs, true);
+    await applicationRun(1, login, "start");
+    const destination = same ? posting : posting.replace("_R1", "_R2");
+    tabs.set(1, { id: 1, url: destination });
+    const next = await applicationRun(1, destination, "read");
+    assert.equal(next.state, same ? "started" : "");
+    assert.equal(next.fromJobs, same);
+  }
+});
+
+test("a pending launch and a paused frame lose their authority on another job", async () => {
+  const { tabs, messages, opened } = sessionStorage();
+  initializeApplicationRuns();
+  const first = "https://jobs.jobvite.com/tenant/job/first/apply";
+  const other = first.replace("first", "second");
+  tabs.set(1, { id: 1, url: JobsBrand.origin });
+  tabs.set(2, { id: 2, url: first });
+  opened({ id: 2, openerTabId: 1, url: first });
+  assert.equal((await applicationRun(2, first, "read")).fromJobs, true);
+  tabs.set(2, { id: 2, url: other });
+  assert.equal((await applicationRun(2, other, "read")).fromJobs, false);
+  await applicationRun(2, other, "start");
+  await applicationRun(2, other, "pause");
+  messages.length = 0;
+  tabs.set(2, { id: 2, url: first });
+  assert.equal((await applicationRun(2, first, "read")).state, "");
+  assert(
+    messages.some(
+      ({ tabId, message }) =>
+        tabId === 2 &&
+        message.type === "jobs:application-run-changed" &&
+        message.state === "ready",
+    ),
+  );
+  await assert.rejects(applicationRun(2, first, "resume"), /重新开始/);
 });
 
 test("SuccessFactors posting numbers cannot carry an application into another tenant", async () => {
@@ -699,7 +818,10 @@ test("Avature hosted registration keeps its posting across steps but not tenants
     const base = "https://one.avature.net/en_US/" + family + "/";
     const form = base + "Register?" + key + "=123";
     const previous = form.replace("Register", "JobApplication");
-    for (const next of [form.replace("123", "456"), form.replace("one.", "two.")]) {
+    for (const next of [
+      form.replace("123", "456"),
+      form.replace("one.", "two."),
+    ]) {
       await realApplicationRun(72, previous, "start");
       const initial = await realApplicationRun(72, previous, "read");
       assert(initial.id);
@@ -800,7 +922,11 @@ test("a Google round trip preserves a pause and cannot start another requisition
   await realApplicationRun(2, provider, "read");
   assert.deepEqual(await realApplicationRun(2, posting, "read"), paused);
   await realApplicationRun(2, provider, "read");
-  const other = await realApplicationRun(2, posting.replace("_R1", "_R2"), "read");
+  const other = await realApplicationRun(
+    2,
+    posting.replace("_R1", "_R2"),
+    "read",
+  );
   assert.equal(other.state, "");
   assert.equal(other.fromJobs, false);
 });

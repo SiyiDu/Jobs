@@ -53,7 +53,12 @@ export function jobsEmptyPosting(entry) {
 }
 
 async function request(type, action, extra = {}) {
-  const result = await chrome.runtime.sendMessage({ type, action, ...extra });
+  const result = await chrome.runtime.sendMessage({
+    type,
+    action,
+    documentUrl: location.href,
+    ...extra,
+  });
   if (!result || result.error)
     throw Error(result?.error || "申请状态暂时不可用");
   return result.data ?? result;
