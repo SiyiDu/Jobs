@@ -25,9 +25,12 @@ test("the packaged extension keeps its identity and read-only Gmail access", asy
     "storage",
     "unlimitedStorage",
     "tabs",
+    "tabGroups",
+    "webNavigation",
     "alarms",
     "scripting",
     "sidePanel",
+    "webRequest",
   ]);
   assert.deepEqual(manifest.oauth2.scopes, [
     "https://www.googleapis.com/auth/gmail.readonly",
