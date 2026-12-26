@@ -161,6 +161,26 @@ test("synthetic tokens retain equality and distinctions across traces and restar
   );
 });
 
+test("navigation stops survive restart once without free text", async () => {
+  const h = setup(),
+    r = report();
+  r.events.push({
+    at: r.observedAt,
+    type: "auto_navigation_operator_changed",
+    detail: "PRIVATE_REASON",
+  });
+  await h.api.capture(r);
+  const restarted = setup(h.local, h.session);
+  await restarted.api.capture(r);
+  const events = (await restarted.api.pending(300000)).items[0].events;
+  const stops = events.filter(
+    (e) => e.type === "auto_navigation_operator_changed",
+  );
+  assert.equal(stops.length, 1);
+  assert.equal(stops[0].detail, undefined);
+  assert(!JSON.stringify(h.local).includes("PRIVATE_REASON"));
+});
+
 test("archive capacity never evicts pinned or unacknowledged runs", async () => {
   const h = setup();
   await h.api.capture(report());

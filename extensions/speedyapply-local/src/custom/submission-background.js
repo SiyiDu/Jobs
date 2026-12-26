@@ -70,7 +70,12 @@ export function initializeSubmissionBackground() {
           // this request owns the journal. Never infer it from a new owner.
           const owner = await readOperator(sender.tab.id);
           if (!permitsSubmit(owner, message.actorEpoch, message.commandEpoch))
-            throw Error("请由本人在网页确认提交");
+            throw Object.assign(Error("请由本人在网页确认提交"), {
+              code:
+                owner.epoch === message.actorEpoch
+                  ? "operator_blocked"
+                  : "operator_changed",
+            });
           JobsPrivateSession.assertCurrent(epoch);
           // Another posting can have committed under a server-verified alias
           // while this tab was waiting. A manual click has already happened.

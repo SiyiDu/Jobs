@@ -139,6 +139,44 @@ test("turning off autoSubmit while a filled form waits stops the current automat
   await task;
   assert.equal(clicks, 0);
   assert.equal(phases.at(-1), "ready-submit");
+  assert.deepEqual(
+    p.notes
+      .filter((n) => n.type.startsWith("auto_navigation_"))
+      .map((n) => n.type),
+    ["auto_navigation_switch_off"],
+  );
+});
+
+test("a disabled replacement stops navigation without recording a click", async (t) => {
+  const p = await adapterPage(t, {
+    html: '<form><input value="Ready"><button type="button">Submit</button></form>',
+  });
+  const root = p.doc.querySelector("form");
+  const button = root.querySelector("button");
+  const replacement = button.cloneNode(true);
+  replacement.disabled = true;
+  let clicks = 0;
+  root.onclick = () => clicks++;
+  await p.w.JobsAutomatic.advance({
+    root,
+    profile,
+    action: "submit",
+    target: button,
+    resolveNavigation: () => ({
+      action: "submit",
+      target: root.querySelector("button"),
+    }),
+    verifyNavigation: async () => {
+      button.replaceWith(replacement);
+    },
+  });
+  assert.equal(clicks, 0);
+  assert.deepEqual(
+    p.notes
+      .filter((n) => n.type.startsWith("auto_navigation_"))
+      .map((n) => n.type),
+    ["auto_navigation_target_changed"],
+  );
 });
 
 test(

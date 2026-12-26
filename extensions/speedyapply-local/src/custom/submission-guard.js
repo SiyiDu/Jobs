@@ -79,7 +79,9 @@ export function initializeSubmissionGuard() {
       action === "submit" &&
       !permitsSubmit(JobsOperator.read(), actorEpoch, commandEpoch)
     )
-      throw Error("请由本人在网页确认提交");
+      throw Object.assign(Error("请由本人在网页确认提交"), {
+        code: "operator_blocked",
+      });
     // Returning to a newly mounted step may create a new run in this document.
     // That permits filling/Next, never a second automatic final submission.
     if (action === "submit" && (submissionAttempted || manualSubmit))
@@ -107,7 +109,9 @@ export function initializeSubmissionGuard() {
     if (action === "submit") {
       if (pendingForm.url !== location.href) throw Error("提交前页面已变化");
       if (!permitsSubmit(JobsOperator.read(), actorEpoch, commandEpoch))
-        throw Error("提交前操作人已变化");
+        throw Object.assign(Error("提交前操作人已变化"), {
+          code: "operator_changed",
+        });
       submitEpoch = actorEpoch;
     }
     const reason = blocker(root, filled);

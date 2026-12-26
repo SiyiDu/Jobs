@@ -41,6 +41,7 @@ export function createFillNavigation(
     target = undefined,
     action = "submit",
     stopBefore = undefined,
+    switchOff = false,
     review = false,
     onNavigate = (_action) => {},
     resolveNavigation = undefined,
@@ -54,10 +55,14 @@ export function createFillNavigation(
 ) {
   const { current, assertCurrent } = operation;
   const operatorEpoch = JobsOperator.read().epoch;
-  const permitted = (step) =>
-    step !== "submit" ||
-    permitsSubmit(JobsOperator.read(), operatorEpoch, submitCommandEpoch);
-  const allowedAction = (step) => (permitted(step) ? step : "fill");
+  function operatorBlock(step) {
+    if (step !== "submit") return;
+    const operator = JobsOperator.read();
+    if (permitsSubmit(operator, operatorEpoch, submitCommandEpoch)) return;
+    return operator.epoch !== operatorEpoch
+      ? "auto_navigation_operator_changed"
+      : "auto_navigation_operator_blocked";
+  }
   let hold = null;
   let stopSubmitWatch = () => {};
   const beforeTarget = () =>
@@ -89,14 +94,20 @@ export function createFillNavigation(
   const pendingEmploymentReview = () =>
     employment.pendingEmploymentReview(action, stopBefore);
   let employmentHeldPreparation = false;
+  // History retains event types but drops free text. Keep only the deciding
+  // reason, and emit it once if the step actually ends without a click.
+  let stopEvent;
+  function stopAtStep(event) {
+    stopEvent = event;
+    stopBefore = action;
+    action = "fill";
+  }
   const applySwitch = () => {
-    if (
-      action !== "fill" &&
-      (!permitted(action) || !allowsNavigation(action))
-    ) {
-      stopBefore = action;
-      action = "fill";
-    }
+    if (action === "fill") return;
+    const blocked = operatorBlock(action);
+    if (blocked) stopAtStep(blocked);
+    else if (!allowsNavigation(action))
+      stopAtStep("auto_navigation_switch_off");
   };
   applySwitch();
   let waitedForVerification = false;
@@ -114,8 +125,7 @@ export function createFillNavigation(
         !settings.enabled ||
         navigationAction(settings.autofillSettings, "submit") !== "submit"
       ) {
-        action = "fill";
-        stopBefore = "submit";
+        stopAtStep("auto_navigation_switch_off");
       }
       assertCurrent();
     }
@@ -187,10 +197,7 @@ export function createFillNavigation(
       { root, signal: controller.signal },
     );
     assertCurrent();
-    if (!verified?.present) {
-      action = "fill";
-      stopBefore = "submit";
-    }
+    if (!verified?.present) stopAtStep("auto_navigation_verification_lost");
     setMessage("checking");
     return true;
   }
@@ -220,6 +227,7 @@ export function createFillNavigation(
           (target !== next.target || stopBefore !== next.stopBefore)))
     ) {
       if (resolveNavigation) stopBefore = next.stopBefore;
+      stopEvent = undefined;
       action = next.action;
       selector = next.selector;
       target = next.target;
@@ -270,7 +278,8 @@ export function createFillNavigation(
     // A field its operator took over hands the page back to them as well.
     if (hold || book.handedOver()) {
       flow.block();
-      note("auto_navigation_held", null, hold?.reason || "operator_took_field");
+      if (hold) note("auto_navigation_held", null, hold.reason);
+      else note("auto_navigation_field_taken", null);
       setMessage(hold?.phase || "complete-manually", hold?.cause);
       return false;
     }
@@ -291,6 +300,16 @@ export function createFillNavigation(
     applySwitch();
     if (action === "fill") {
       flow.move("complete");
+      if (stopEvent) note(stopEvent, null);
+      else if (next?.pendingNavigation)
+        note("auto_navigation_target_unresolved", null);
+      else if (stopBefore === "next" || stopBefore === "submit")
+        note(
+          (next ? next.switchOff : switchOff)
+            ? "auto_navigation_switch_off"
+            : "auto_navigation_adapter_hold",
+          null,
+        );
       setMessage(readyPhase({ action, stopBefore }));
       return true;
     }
@@ -302,12 +321,16 @@ export function createFillNavigation(
     ).filter((node) => reader.visible(node) && navigationEnabled(node));
     const currentStep = resolveNavigation?.();
     if (
-      currentStep &&
-      (currentStep.action !== action || currentStep.target !== settled.button)
-    )
-      throw Error("继续按钮已变化");
-    if (buttons.length !== 1 || buttons[0] !== settled.button)
-      throw Error("继续按钮已变化");
+      (currentStep &&
+        (currentStep.action !== action ||
+          currentStep.target !== settled.button)) ||
+      buttons.length !== 1 ||
+      buttons[0] !== settled.button
+    ) {
+      throw Object.assign(Error("继续按钮已变化"), {
+        code: currentStep?.switchOff ? "switch_off" : "target_changed",
+      });
+    }
     assertCurrent();
     const navigationOutcome = observedOutcome();
     if (navigationOutcome) {
@@ -332,7 +355,9 @@ export function createFillNavigation(
         : JobsPageActions.click(buttons[0]))
     ) {
       root.removeAttribute?.("data-jobs-navigation");
-      throw Error("Navigation cancelled before click");
+      throw Object.assign(Error("Navigation cancelled before click"), {
+        code: "click_cancelled",
+      });
     }
     return true; // Attempt only. The original ATS success observer owns receipts.
   }
@@ -345,7 +370,8 @@ export function createFillNavigation(
       return action;
     },
     get nextAction() {
-      return allowedAction(navigation?.()?.action || action);
+      const step = navigation?.()?.action || action;
+      return operatorBlock(step) ? "fill" : step;
     },
     get review() {
       return review;

@@ -26,22 +26,32 @@ export function navigationAction(settings, step) {
 
 // When automation is off the review still needs the intended stopping point.
 export function navigationStep(settings, step) {
-  return { action: navigationAction(settings, step), stopBefore: step };
+  const action = navigationAction(settings, step);
+  return {
+    action,
+    stopBefore: step,
+    switchOff:
+      action === "fill" && !(step === "submit" && settings?.manualSubmitOnly),
+  };
 }
 
 // A missing footer is worth waiting for only if the person has enabled
 // the expected action. Dynamic forms can lead to either action.
 export function pendingNavigation(settings, expected = undefined) {
+  const expectedStep = expected && navigationStep(settings, expected);
   return {
     action: "fill",
     stopBefore: expected,
     target: undefined,
-    pendingNavigation: (expected ? [expected] : ["next", "submit"]).some(
-      (step) => navigationAction(settings, step) !== "fill",
-    ),
+    switchOff: expectedStep?.switchOff,
+    pendingNavigation: expectedStep
+      ? expectedStep.action !== "fill"
+      : ["next", "submit"].some(
+          (step) => navigationAction(settings, step) !== "fill",
+        ),
   };
 }
 
 export function manualSubmitSettings(settings) {
-  return { ...settings, autoSubmit: false };
+  return { ...settings, autoSubmit: false, manualSubmitOnly: true };
 }

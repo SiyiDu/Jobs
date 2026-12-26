@@ -39,6 +39,19 @@ const runs = new WeakMap(),
   pendingRuns = new Set();
 let serial = 0;
 const note = (type, node, detail) => JobsDiagnostics?.note(type, node, detail);
+// Only fixed event names survive redaction. Never forward an arbitrary code.
+const navigationErrors = new Set([
+  "operator_changed",
+  "operator_blocked",
+  "target_changed",
+  "click_cancelled",
+  "switch_off",
+]);
+function noteBlocked(error) {
+  const code = error.code;
+  if (navigationErrors.has(code)) note("auto_navigation_" + code, null, "");
+  else note("auto_blocked", null, error.message || String(error));
+}
 const needsReview = () => JobsAIReview.pending();
 const fieldKey = (root) =>
   JobsControlFields.create(document, () => root)
@@ -220,7 +233,7 @@ function advance(options) {
       record.requestFailed = error.answerRequestFailed === true;
       if (!record.current()) controller.abort("invalidated");
       else if (!needsReview()) flow.block();
-      note("auto_blocked", null, error.message || String(error));
+      noteBlocked(error);
       reportFailure(setMessage, error, root, needsReview());
       return false;
     })
@@ -529,7 +542,7 @@ async function run({
         return await navigation.finish(undefined, confirmed);
       } catch (error) {
         flow.block();
-        note("auto_blocked", null, error.message);
+        noteBlocked(error);
         reportFailure(setMessage, error, root);
         return false;
       }

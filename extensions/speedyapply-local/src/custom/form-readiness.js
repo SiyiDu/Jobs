@@ -149,6 +149,7 @@ export function formReadiness({
           }
         : null;
     const quietMs = 200;
+    let hadTarget = false;
     let deadline = Date.now() + timeout;
     let previous = "",
       since = Date.now(),
@@ -220,6 +221,7 @@ export function formReadiness({
         continue;
       }
       const buttons = buttonsNow();
+      hadTarget ||= buttons.length === 1;
       const fingerprint = fingerprintOf(current.rows);
       if (
         current.dialog ||
@@ -294,14 +296,23 @@ export function formReadiness({
     }
     if (JobsPageActions.live(canProceed) && root() && visible(root())) {
       const blocked = state({ review, next });
+      const buttons = buttonsNow().length;
+      // A temporary replacement may recover. Only diagnose a lost target
+      // when the form is otherwise ready and the wait actually expires.
+      const missingTarget =
+        blocked.ready && (selector || target) && buttons !== 1;
       controlNote(
-        "auto_readiness_timeout",
+        !missingTarget
+          ? "auto_readiness_timeout"
+          : hadTarget
+            ? "auto_navigation_target_changed"
+            : "auto_navigation_target_unresolved",
         null,
         JSON.stringify({
           invalid: blocked.invalid.length,
           errors: blocked.errors.length,
           busy: blocked.busy,
-          buttons: buttonsNow().length,
+          buttons,
         }),
       );
       for (const row of blocked.rows.filter((row) =>

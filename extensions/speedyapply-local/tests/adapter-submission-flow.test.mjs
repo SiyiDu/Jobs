@@ -139,6 +139,12 @@ test("actual automatic click persists attempted then native validation; no recei
   await h.run();
   await flush();
   assert.equal(clicks, 1, JSON.stringify(h.notes));
+  assert.deepEqual(
+    h.notes
+      .filter((n) => n.type.startsWith("auto_navigation_"))
+      .map((n) => n.type),
+    ["auto_navigation_attempt"],
+  );
   assert.equal(h.records.length, 1);
   assert.equal(h.records[0].source.proof, "submit_attempt");
   assert.equal(
@@ -310,6 +316,11 @@ test("assisted and unknown tabs stop before automatic Submit but may still go Ne
     await h.fill(() => {}, { action: "submit", selector: "button" });
     assert.equal(clicks, 0, mode);
     assert.equal(h.phases.at(-1), "ready-submit");
+    assert.equal(
+      h.notes.filter((n) => n.type === "auto_navigation_operator_blocked")
+        .length,
+      1,
+    );
     const root = h.doc.querySelector("form");
     h.w.JobsAutomatic.release(root);
     await h.fill(() => {}, { action: "next", selector: "button" });
@@ -325,6 +336,10 @@ test("a stale page cannot prepare a submission after the worker changed ownershi
   assert.equal(clicks, 0);
   assert.equal(h.storage.jobsSubmissionGuardsV1, undefined);
   assert.ok(h.messages.some((m) => m.type === "jobs:submission-prepare"));
+  assert.equal(
+    h.notes.filter((n) => n.type === "auto_navigation_operator_changed").length,
+    1,
+  );
 });
 
 test("an explicit agent submit is authorized once for the same operator epoch", async (t) => {
