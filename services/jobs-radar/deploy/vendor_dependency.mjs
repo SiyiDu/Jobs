@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 export function stageLockedVendor(root, source) {
-  const name = 'agile-avocation-ui-pro-1.0.0-beta.11.tgz';
+  const name = 'agile-avocation-ui-pro-1.1.0.tgz';
   const relative = 'web/vendor/' + name;
   const expected = 'file:vendor/' + name;
   const manifest = JSON.parse(fs.readFileSync(path.join(source, 'web/package.json'), 'utf8'));

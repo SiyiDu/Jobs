@@ -27,7 +27,7 @@ cd Jobs
 npm run setup
 ```
 
-脚本从私有 Release 恢复缺失的 UI Pro 安装包，核对网站和扩展两份锁文件，安装依赖，生成共享契约，构建插件和网站，并准备后端的 `.venv`。只做插件时可用 `npm run setup -- --extension-only`，无需 Python。首次在 Chrome 加载已解压的 `extensions/speedyapply-local/dist/` 并通过网站配对。账号授权、私有配置和数据独立于开发环境，切勿复制浏览器目录。
+脚本优先使用与 Cue 共用的 `../_private/vendor/` 缓存，缺失时从私有 Release 恢复 UI Pro 安装包，核对网站和扩展两份锁文件，安装依赖，生成共享契约，构建插件和网站，并准备后端的 `.venv`。只做插件时可用 `npm run setup -- --extension-only`，无需 Python。首次在 Chrome 加载已解压的 `extensions/speedyapply-local/dist/` 并通过网站配对。账号授权、私有配置和数据独立于开发环境，切勿复制浏览器目录。
 
 ## 换电脑或拉取更新
 
@@ -38,7 +38,7 @@ npm run update
 
 等待 pull 成功后再执行 update。两个 npm 命令共用同一套检查，跳过没有变化的安装和构建。只更新插件时加 `-- --extension-only`。它们不拉取代码、不重载 Chrome、不发布。日常改字段、控件和适配器继续直接改源码，等正在填的表单安全后重载扩展即可。UI、依赖或清单变更后先执行 update。跨电脑前将需要同步的改动推到相应分支。
 
-如果私有包校验失败，先核对 GitHub 账号、Release 版本和本机文件。脚本不会覆盖已有的异常文件。授权源码和归档都留在 Git 之外。需要新版本时依照 `Agile-Avocation/herouipro-v3` 构建说明，用 `npm pack --ignore-scripts` 打包，更新私有 Release、安装包引用和两份锁文件。
+如果私有包校验失败，先核对 GitHub 账号、Release 版本和本机文件。脚本不会覆盖已有的异常文件。授权源码和归档都留在 Git 之外。Jobs 网站、扩展和 Cue 固定使用 `@agile-avocation/ui-pro@1.1.0`。升级时从提供方 GitHub Packages 下载指定版本，校验后只在 `SiyiDu/Jobs-build-inputs` 发布一份私有缓存，并同步更新项目的安装包引用和锁文件。
 
 ## 云端构建
 

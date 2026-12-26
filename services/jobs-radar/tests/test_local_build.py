@@ -83,7 +83,7 @@ def test_local_licensed_dependency_requires_exact_committed_integrity(tmp_path, 
     local = module('local_build')
     source = tmp_path / 'context'
     (source / 'web').mkdir(parents=True)
-    relative = Path('web/vendor/agile-avocation-ui-pro-1.0.0-beta.11.tgz')
+    relative = Path('web/vendor/agile-avocation-ui-pro-1.1.0.tgz')
     dependency = tmp_path / local.SERVICE / relative
     dependency.parent.mkdir(parents=True)
     data = b'synthetic licensed package'

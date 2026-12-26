@@ -1,8 +1,8 @@
 // Run without npm dependencies in both public and private checkouts.
-import { readFileSync, lstatSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { readFileSync, lstatSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { CLIENT_PROTOCOL_HEADERS } from '../contracts/client-headers.js';
 
 const repo = new URL('../../../', import.meta.url);
@@ -12,7 +12,7 @@ if (tracked.split('\0').some(name => /(^|\/)(?:\.qa|\.private|vendor|notes|resum
   throw Error('Private or generated material found in Git');
 }
 const name = '@agile-avocation/ui-pro';
-const tag = 'ui-pro-1.0.0-beta.11';
+const tag = 'ui-pro-1.1.0';
 const asset = 'agile-avocation-' + tag + '.tgz';
 const web = 'services/jobs-radar/web/';
 let integrity;
@@ -26,11 +26,17 @@ for (const dir of [web, 'extensions/speedyapply-local/']) {
       (integrity && dep.integrity !== integrity)) throw Error('UI Pro lockfiles disagree');
   integrity = dep.integrity;
 }
-function verify(path) {
-  if (!lstatSync(path).isFile() || lstatSync(new URL('.', path)).isSymbolicLink() ||
-      'sha512-' + createHash('sha512').update(readFileSync(path)).digest('base64') !== integrity) {
+function verify(data) {
+  if ('sha512-' + createHash('sha512').update(data).digest('base64') !== integrity) {
     throw Error('Licensed input integrity mismatch');
   }
+  return data;
+}
+function readVerified(path) {
+  if (!lstatSync(path).isFile() || lstatSync(new URL('.', path)).isSymbolicLink()) {
+    throw Error('Expected a regular licensed archive');
+  }
+  return verify(readFileSync(path));
 }
 const protocol = readFileSync(new URL('../jobs_radar/client_protocol.py', import.meta.url), 'utf8');
 const version = protocol.match(/^VERSION = '(\d+)'$/m)?.[1];
@@ -42,17 +48,19 @@ if (process.argv.includes('--licensed') || process.argv.includes('--restore')) {
   if (!existsSync(archive) && process.argv.includes('--restore')) {
     mkdirSync(vendor, {recursive: true});
     if (lstatSync(vendor).isSymbolicLink()) throw Error('Expected a real vendor directory');
-    const temp = mkdtempSync(fileURLToPath(vendor) + '.download-');
-    try {
+    // Share the verified download with Cue. CI stages its own archive in vendor.
+    const cache = new URL('../_private/vendor/', repo);
+    const shared = new URL(asset, cache);
+    if (!existsSync(shared)) {
       console.log('Downloading ' + tag + ' from the private Jobs release…');
-      execFileSync('gh', ['release', 'download', tag, '--repo', 'SiyiDu/Jobs-build-inputs',
-        '--pattern', asset, '--dir', temp], {stdio: 'inherit'});
-      const downloaded = pathToFileURL(temp + '/' + asset);
-      verify(downloaded);
-      renameSync(downloaded, archive);
-    } finally {
-      rmSync(temp, {recursive: true, force: true});
+      const bytes = execFileSync('gh', ['release', 'download', tag, '--repo', 'SiyiDu/Jobs-build-inputs',
+        '--pattern', asset, '--output', '-'], {maxBuffer: 8 * 1024 * 1024});
+      verify(bytes);
+      mkdirSync(cache, {recursive: true, mode: 0o700});
+      if (lstatSync(cache).isSymbolicLink()) throw Error('Expected a real cache directory');
+      writeFileSync(shared, bytes, {flag: 'wx', mode: 0o600});
     }
+    writeFileSync(archive, readVerified(shared), {flag: 'wx', mode: 0o600});
   }
-  verify(archive);
+  readVerified(archive);
 }
