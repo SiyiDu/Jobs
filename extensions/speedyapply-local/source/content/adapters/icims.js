@@ -1,7 +1,5 @@
-import {
-  confirmResume,
-  resumePending,
-} from "../../../src/custom/upload-completion.js";
+import { attachResume } from "../shared/resume.js";
+import { resumePending } from "../../../src/custom/upload-completion.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import {
   jobsAccountStep,
@@ -40,7 +38,6 @@ import {
   jobsFillAccount,
   jobsFindXPath,
   jobsFindAllXPath,
-  jobsUploadResume,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 import { jobsStepControl } from "../shared/application-steps.js";
@@ -124,11 +121,7 @@ async function icimsPrepareResume(resume, canProceed) {
   if (ready()) return null;
   if (!input?.files?.length && !loading() && (!input || !resume?.resumeBase64))
     return resumePending;
-  return confirmResume(input, ready, canProceed, {
-    pending: loading(),
-    start: () =>
-      jobsUploadResume(resume, `input[id="${prefix}_File"][type="file"]`),
-  });
+  return attachResume(resume, input, ready, canProceed, { pending: loading() });
 }
 async function icimsFillEducationHistory(
   educationEntries,

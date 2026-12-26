@@ -214,3 +214,103 @@ test("losing a newly filled employer during the title write holds the row", asyn
   assert.equal(company.value, "");
   assert.ok(result?.manualReview);
 });
+
+const websites = {
+  linkedin: "https://network.example.test/me",
+  github: "https://code.example.test/me",
+  websites: ["https://code.example.test/me ", "https://example.test/site"],
+};
+for (const [site, row, button, run] of [
+  [
+    "freshteam",
+    '<input name="applicant[lead_attributes][profile_links][][url]">',
+    "<button type=button class=add>Add</button>",
+    (w) => w.freshteamFillWebsites(websites),
+  ],
+  [
+    "tesla",
+    '<div class="ProfileLink_row"><input></div>',
+    '<div class="ProfileLink"><button type=button><span class="Add">Add</span></button></div>',
+    (w) =>
+      w.teslaFillPersonalInformation({ ...profile, websiteData: websites }),
+  ],
+  [
+    "phenom",
+    '<fieldset id="websites[0]"><input id="website-url"></fieldset>',
+    '<button type=button id="add-websites">Add</button>',
+    (w) => w.phenomFillPreferencesPage({ ...profile, websiteData: websites }),
+  ],
+])
+  test(
+    site + " matches draft URLs by value and adds only missing unique links",
+    async (t) => {
+      const { w, doc } = await adapterPage(t, {
+        site,
+        html:
+          '<form><fieldset class="link-group" id="websites">' +
+          row +
+          row +
+          button +
+          "</fieldset></form>",
+      });
+      const root = doc.querySelector("form");
+      const inputs = () => [...root.querySelectorAll("input")];
+      const existing = inputs()[0];
+      existing.value = websites.github;
+      let added = 0;
+      root.querySelector("button").onclick = () => {
+        added++;
+        root.querySelector("fieldset").insertAdjacentHTML("beforeend", row);
+      };
+      for (let i = 0; i < 2; i++) {
+        await w.JobsFormPipeline.within(
+          {
+            root,
+            ledger: w.JobsFormPipeline.ledger(root),
+            canProceed: () => true,
+          },
+          () => run(w),
+        );
+        assert.deepEqual(
+          inputs().map((node) => node.value),
+          [websites.github, websites.linkedin, websites.websites[1]],
+        );
+        assert.equal(added, 1);
+      }
+    },
+  );
+
+test("UltiPro rechecks the editor before saving prepended links", async (t) => {
+  const row =
+    '<div><input data-automation="title-textbox"><input data-automation="url-textbox"></div>';
+  for (const interrupt of [true, false]) {
+    const { w, doc } = await adapterPage(t, {
+      site: "ultipro",
+      html:
+        '<form><section><div><h2>Links</h2><span></span><span></span><span><button type=button aria-label="Edit Links"></button><button type=button aria-label="Add Link"></button></span></div></section><div id="editor">' +
+        row +
+        '<button type=button data-automation="save-button"></button></div></form>',
+    });
+    let live = true,
+      saved = 0;
+    const editor = doc.querySelector("#editor");
+    doc.querySelector('[aria-label="Add Link"]').onclick = () => {
+      editor.insertAdjacentHTML("afterbegin", row);
+      if (interrupt) live = false;
+    };
+    editor.querySelector("button").onclick = () => saved++;
+    await w.ultiproFillWebsites(
+      { linkedin: websites.linkedin, github: websites.github },
+      () => live,
+    );
+    assert.equal(saved, interrupt ? 0 : 1);
+    assert.deepEqual(
+      [...editor.querySelectorAll("input")].map((n) => n.value),
+      [
+        ...(interrupt ? ["", ""] : ["GitHub", websites.github]),
+        "LinkedIn",
+        websites.linkedin,
+      ],
+    );
+  }
+});

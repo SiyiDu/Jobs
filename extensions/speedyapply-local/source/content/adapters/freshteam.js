@@ -1,22 +1,19 @@
+import { attachResume } from "../shared/resume.js";
 import { runSinglePage } from "../shared/single-page.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import { profileFields, historyFields } from "../shared/profile-fields.js";
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
 import {
-  confirmResume,
   hasDifferentResume,
   resumeReview,
 } from "../../../src/custom/upload-completion.js";
-import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsClick,
   jobsFindXPath,
   jobsFindAllXPath,
-  jobsUploadResume,
 } from "../shared/dom-controls.js";
 import {
   jobsFormatHistoryDate,
@@ -54,7 +51,8 @@ async function freshteamFillApplication(
           const area = form.closest("#applicant-form") || form;
           const picker = () => area.querySelector("input#uploadFile");
           const input = picker();
-          return confirmResume(
+          return attachResume(
+            file,
             input,
             () =>
               hasDifferentResume(picker(), file.fileName)
@@ -63,10 +61,7 @@ async function freshteamFillApplication(
                     .querySelector("label#uploadValue")
                     ?.textContent.trim() === file.fileName,
             canProceed,
-            {
-              root: area,
-              start: () => capture(() => jobsUploadResume(file, () => input)),
-            },
+            { root: area, capture },
           );
         }),
       contact: () =>
@@ -161,31 +156,19 @@ async function freshteamFillApplication(
 // Structure: one link row per website; the first exists, the others are added.
 async function freshteamFillWebsites(websites, canProceed = () => true) {
   if (document.querySelector(`.link-group`) === null) return;
-  const links = jobsProfileWebsiteEntries(websites),
-    input = (index) =>
-      `(//input[@name='applicant[lead_attributes][profile_links][][url]'])[${index + 1}]`;
-  for (
-    let index = 0;
-    index < links.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    if (!jobsFindXPath(input(index))) {
-      jobsClick(`.link-group button.add`);
-      if (
-        !(await JobsDOMWait.until(() => jobsFindXPath(input(index)), {
-          timeout: 5000,
-        }))
-      )
-        break;
-    }
-    await JobsFormPipeline.bind([
-      {
-        name: `website-${index}`,
-        find: input(index),
-        answer: links[index].url,
-      },
-    ]);
-  }
+  return fillBoundHistoryRows({
+    entries: jobsProfileWebsiteEntries(websites),
+    rows: () => [
+      ...document.querySelectorAll(
+        'input[name="applicant[lead_attributes][profile_links][][url]"]',
+      ),
+    ],
+    add: () => jobsClick(".link-group button.add"),
+    canProceed,
+    bindings: (entry, index, input) => [
+      historyFields(entry).url(() => input, { name: `website-${index}` }),
+    ],
+  });
 }
 // Structure: one history group per Profile entry, added with the page's button.
 async function freshteamAddEntries(
@@ -213,13 +196,15 @@ async function freshteamTrackApplication(record = true) {
     jobLink = window.location.href,
     companyLink =
       jobLink.match(/(https:\/\/[^.]+\.freshteam\.com\/jobs)/)?.[1] || ``;
-  void jobsReportJobTitle(jobTitle);
-  if (!record) return;
-  jobsWatchConfirmation("freshteam", {
-    jobTitle,
-    jobLink,
-    companyLink,
-  });
+  jobsWatchConfirmation(
+    "freshteam",
+    {
+      jobTitle,
+      jobLink,
+      companyLink,
+    },
+    record,
+  );
 }
 export {
   freshteamRunApplication,

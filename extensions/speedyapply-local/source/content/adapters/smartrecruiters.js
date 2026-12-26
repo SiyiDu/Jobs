@@ -1,10 +1,10 @@
+import { attachResume } from "../shared/resume.js";
 import {
   historyFields,
   profileFields,
   consentField,
 } from "../shared/profile-fields.js";
 import {
-  confirmResume,
   resumeFailed,
   resumeReview,
 } from "../../../src/custom/upload-completion.js";
@@ -19,11 +19,8 @@ import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
 import { JobsJobMatch } from "../../../src/custom/job-match.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import { jobsWatchSteps, runFormStep } from "../shared/step-watcher.js";
+import { jobsWatchSteps, formSteps } from "../shared/step-watcher.js";
 import { fillHistoryEditors } from "../shared/history-editor.js";
-import { jobsUploadResume } from "../shared/dom-controls.js";
 import { jobsFormatProfileMonth } from "../shared/profile-format.js";
 // The SmartRecruiters widgets live in open shadow roots; each is one field
 // written through its registered component.
@@ -152,11 +149,10 @@ async function smartrecruitersFillApplication(
           const status = state(current);
           return status === "mismatch" ? resumeReview : status === "saved";
         };
-        return confirmResume(input, inspect, canProceed, {
+        return attachResume(profile.resumeData, input, inspect, canProceed, {
           root,
           timeout: 15000,
           pending: state(host) === "pending",
-          start: () => jobsUploadResume(profile.resumeData, () => input),
         });
       },
     },
@@ -216,6 +212,15 @@ async function smartrecruitersAddEntries(
 async function smartrecruitersRunApplication(options) {
   const { setMessage, autofillSettings, ctx: context } = options;
   const structure = JobsPlatformConfig.structure.smartrecruiters;
+  const step = formSteps("smartrecruiters", options, {
+    read: smartrecruitersReadApplication,
+    manualControls: [
+      [
+        "//div[contains(@class, 'application--questions')]//textarea",
+        "preceding-sibling::label",
+      ],
+    ],
+  });
   const entryUrl = performance.getEntriesByType?.("navigation")[0]?.name;
   const enteredScreening =
     !!entryUrl &&
@@ -254,13 +259,6 @@ async function smartrecruitersRunApplication(options) {
         return;
       }
       initialSeen ||= initial;
-      void jobsReportJobTitle(smartrecruitersReadApplication().jobTitle);
-      await jobsMountManualAnswerControls(context, [
-        [
-          `//div[contains(@class, 'application--questions')]//textarea`,
-          `preceding-sibling::label`,
-        ],
-      ]);
       const fill = initial
         ? (profile, canProceed) =>
             smartrecruitersFillApplication(profile, canProceed, root)
@@ -268,10 +266,7 @@ async function smartrecruitersRunApplication(options) {
             JobsFormPipeline.bind([
               consentField("consent", "[data-test='consent-box'] spl-checkbox"),
             ]);
-      return runFormStep("smartrecruiters", options, fill, {
-        findRoot: () => root,
-        visible: current,
-      });
+      return step(current, fill, { findRoot: () => root });
     },
     context,
     (error) => reportFailure(setMessage, error),

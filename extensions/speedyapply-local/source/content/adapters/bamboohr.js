@@ -4,9 +4,7 @@ import {
   addressFields,
   disclosureFields,
 } from "../shared/profile-fields.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
 import { jobsFormatStreetAddress } from "../shared/profile-format.js";
 // The BambooHR form runs as one page pipeline: declared Profile facts and
@@ -14,9 +12,7 @@ import { jobsFormatStreetAddress } from "../shared/profile-format.js";
 // for remaining required answers, review and navigation.
 async function bamboohrRunApplication(options) {
   return runSinglePage(options, {
-    track: () => {
-      void jobsReportJobTitle(bamboohrReadApplication().jobTitle);
-    },
+    read: bamboohrReadApplication,
     prepare: (root, canProceed) =>
       JobsFormPipeline.settled(root, { canProceed }),
     onAbsent: () => options.setMessage(null),
@@ -49,13 +45,7 @@ async function bamboohrFillApplication(profile, canProceed = () => true) {
           person.email(`#email`),
           person.phone(`#phone`),
           geo.country(bamboohrMenu("countryId.value"), {
-            after: () =>
-              JobsFormPipeline.settled(
-                document.querySelector(
-                  JobsPlatformConfig.structure.bamboohr.root,
-                ) || document.body,
-                { canProceed },
-              ),
+            after: JobsFormPipeline.settleForm,
           }),
           geo.state(stateMenu),
           geo.stateText(stateText),

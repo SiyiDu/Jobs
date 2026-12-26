@@ -2,7 +2,7 @@ import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
+import { waitWhileCurrent } from "../../../src/custom/dom-wait.js";
 
 // Inline editors disappear after Save. Match the summary within one card,
 // never by position or by joining the title from one row to another company.
@@ -140,25 +140,27 @@ export async function fillHistoryRows({
     const claimed = claims.get(entry);
     if (!claimed && unidentified) continue;
     let row = claimed || empty.shift();
-    if (!row) {
+    const adding = !row;
+    if (adding) {
       // A form with a fixed number of slots can still claim later entries.
       if (!add) continue;
       const before = new Set(rows());
-      if (!add()) return review;
-      row = await JobsDOMWait.until(
+      if (!(await add())) return review;
+      row = await waitWhileCurrent(
+        root,
         () => {
-          if (!JobsPageActions.live(canProceed)) return false;
           const current = rows(),
             added = current.filter((item) => !before.has(item));
           return (
             current.length === before.size + 1 && added.length === 1 && added[0]
           );
         },
-        { root, timeout: 5000 },
+        () => JobsPageActions.live(canProceed),
+        5000,
       );
     }
     if (!row?.isConnected || !JobsPageActions.live(canProceed)) return review;
-    if (prepare) await prepare(row);
+    if (prepare) await prepare(row, adding);
     if (!row.isConnected || !JobsPageActions.live(canProceed)) return review;
     const parts = partsOf(row);
     if (

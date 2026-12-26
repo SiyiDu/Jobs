@@ -1,4 +1,6 @@
+import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import {
+  historyFields,
   profileFields,
   addressFields,
   consentField,
@@ -8,36 +10,25 @@ import {
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { runFormStep } from "../shared/step-watcher.js";
+import { formSteps } from "../shared/step-watcher.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
-import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitForCssNodes,
 } from "../shared/dom-controls.js";
 import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 // Each Tesla step runs as one page pipeline: declared Profile facts and
 // acknowledgements, then the rules (the legal questions, veteran status),
 // AI for remaining required answers, review and navigation.
 async function teslaRunApplication(options) {
-  const { autofillSettings, ctx: context } = options;
-  const step = (selector, fill) =>
-    jobsWaitForCssNodes(selector).then(async ([root]) => {
-      void jobsReportJobTitle(teslaReadApplication().jobTitle);
-      await jobsMountManualAnswerControls(context, [
-        [`//textarea`, `../preceding-sibling::label`],
-      ]);
-      return runFormStep("tesla", options, fill, {
-        visible: () => root.isConnected,
-        findRoot: () =>
-          root.closest(JobsPlatformConfig.structure.tesla.root) || root,
-      });
-    });
+  const { autofillSettings } = options;
+  const step = formSteps("tesla", options, {
+    read: teslaReadApplication,
+    closest: JobsPlatformConfig.structure.tesla.root,
+    manualControls: [["//textarea", "../preceding-sibling::label"]],
+  });
   step(
     JobsPlatformConfig.structure.tesla.personalRoot,
     teslaFillPersonalInformation,
@@ -79,49 +70,26 @@ async function teslaFillPersonalInformation(profile, canProceed = () => true) {
             profile.resumeData,
             `input[name='personal.resume']`,
           )),
-      websites: async () => {
-        // Structure: one profile-link row per website, added with the page's button.
-        const links = jobsProfileWebsiteEntries(profile.websiteData).map(
-            (entry) => entry.url,
-          ),
-          row = (index) =>
-            `//div[contains(@class,'ProfileLink_')][${index + 1}]`;
-        for (
-          let index = 0;
-          index < links.length && JobsPageActions.live(canProceed);
-          index++
-        ) {
-          if (!jobsFindXPath(row(index))) {
-            if (
-              !jobsClick(
-                `//div[contains(@class,'ProfileLink')]//span[contains(@class,'Add')]/..`,
-                true,
-              )
-            )
-              break;
-            if (
-              !(await JobsDOMWait.until(() => jobsFindXPath(row(index)), {
-                timeout: 5000,
-              }))
-            )
-              break;
-          }
-          await JobsFormPipeline.bind([
-            {
-              name: "website",
-              find: `${row(index)}//input`,
-              answer: links[index],
-            },
+      websites: () => {
+        const add = `//div[contains(@class,'ProfileLink')]//span[contains(@class,'Add')]/..`;
+        const rows = () => [
+          ...document.querySelectorAll('div[class*="ProfileLink_"]:has(input)'),
+        ];
+        if (!rows().length && !jobsFindXPath(add)) return;
+        return fillBoundHistoryRows({
+          entries: jobsProfileWebsiteEntries(profile.websiteData),
+          rows,
+          canProceed,
+          add: jobsFindXPath(add) ? () => jobsClick(add, true) : undefined,
+          bindings: (entry, _, row) => [
+            historyFields(entry).url(() => row.querySelector("input")),
             {
               name: "website-type",
-              find: `${row(index)}//select`,
-              answer: answers.websiteTypeSpec(
-                links[index],
-                profile.websiteData,
-              ),
+              find: () => row.querySelector("select"),
+              answer: answers.websiteTypeSpec(entry.url, profile.websiteData),
             },
-          ]);
-        }
+          ],
+        });
       },
     },
     canProceed,

@@ -19,8 +19,8 @@ export function jobsFormatHistoryDate(value, pattern = "yyyy-MM-dd") {
 export function jobsFormatToday(pattern = "MM/dd/yyyy") {
   return format(new Date(), pattern);
 }
-export function jobsProfileWebsiteEntries(websites) {
-  return [
+export function jobsProfileWebsiteEntries(websites = {}) {
+  const entries = [
     { name: "LinkedIn", url: websites.linkedin },
     { name: "GitHub", url: websites.github },
     { name: "X aka Twitter", url: websites.twitter },
@@ -29,7 +29,13 @@ export function jobsProfileWebsiteEntries(websites) {
       name: "Website " + (index + 1),
       url,
     })),
-  ].filter((row) => typeof row.url === "string" && row.url.trim());
+  ];
+  const links = new Map();
+  for (const { name, url } of entries) {
+    const link = typeof url === "string" && url.trim();
+    if (link && !links.has(link)) links.set(link, { name, url: link });
+  }
+  return [...links.values()];
 }
 export function jobsFormatFullName(name) {
   return name.firstName + " " + name.lastName;

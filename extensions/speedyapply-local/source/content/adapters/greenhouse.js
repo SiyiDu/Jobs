@@ -1,8 +1,6 @@
+import { attachResume } from "../shared/resume.js";
 import { runSinglePage } from "../shared/single-page.js";
-import {
-  confirmResume,
-  resumeReview,
-} from "../../../src/custom/upload-completion.js";
+import { resumeReview } from "../../../src/custom/upload-completion.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import {
   profileFields,
@@ -289,15 +287,12 @@ async function greenhouseUploadResume(resume, canProceed = () => true) {
     return null;
   }
   if (name() && name() !== resume.fileName) return resumeReview;
-  return confirmResume(
+  return attachResume(
+    resume,
     input,
     () => name() === resume.fileName && !busy(),
     canProceed,
-    {
-      pending: !!name() || busy(),
-      start: () =>
-        jobsUploadResume(resume, input.id === "resume" ? "#resume" : selector),
-    },
+    { pending: !!name() || busy() },
   );
 }
 async function greenhouseFillApplication(profile, canProceed = () => true) {

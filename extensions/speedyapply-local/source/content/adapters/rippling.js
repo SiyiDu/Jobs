@@ -6,7 +6,7 @@ import {
   consentField,
 } from "../shared/profile-fields.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { confirmResume } from "../../../src/custom/upload-completion.js";
+import { attachResume } from "../shared/resume.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
@@ -72,18 +72,23 @@ async function ripplingFillApplication(
         const file = profile.resumeData;
         if (!input || !file?.resumeBase64) return false;
         const parsing = () => form.querySelector('[role="alert"]');
-        if (!input.files?.length && !parsing()) {
-          const result = await jobsUploadResume(file, () => input);
-          if (result?.hold) return result;
-          await JobsDOMWait.until(() => !canProceed() || parsing(), {
-            timeout: 10000,
-          });
-        }
-        return confirmResume(
+        return attachResume(
+          file,
           input,
           () => !parsing() && input.files?.[0]?.name === file.fileName,
           canProceed,
-          { root: form },
+          {
+            root: form,
+            pending: !!parsing(),
+            // Let the parser start before checking that its alert disappeared.
+            capture: async (upload) => {
+              const result = await upload();
+              if (result?.hold) return result;
+              await JobsDOMWait.until(() => !canProceed() || parsing(), {
+                timeout: 10000,
+              });
+            },
+          },
         );
       },
       contact: () =>
@@ -150,13 +155,7 @@ async function ripplingLegacyFillApplication(profile, canProceed = () => true) {
           geo.postalCode(`#user\\.zip`, { name: "zip" }),
           // The state list is loaded for the chosen country.
           geo.country(() => document.getElementById(`user.country`), {
-            after: () =>
-              JobsFormPipeline.settled(
-                document.querySelector(
-                  JobsPlatformConfig.structure.rippling.root,
-                ) || document.body,
-                { canProceed },
-              ),
+            after: JobsFormPipeline.settleForm,
           }),
           geo.state(() => document.getElementById(`user.state`)),
           person.linkedin(`#user\\.linkedin_url`),

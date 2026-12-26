@@ -1,3 +1,4 @@
+import { attachResume } from "../shared/resume.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import {
   addressFields,
@@ -9,25 +10,21 @@ import {
 } from "../shared/profile-fields.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import {
-  confirmResume,
   resumePending,
   hasDifferentResume,
 } from "../../../src/custom/upload-completion.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { runFormStep } from "../shared/step-watcher.js";
+import { formSteps } from "../shared/step-watcher.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
   jobsFindAllXPath,
   jobsFindXPath,
-  jobsUploadResume,
   jobsWaitForCssNodes,
-  jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
@@ -56,21 +53,15 @@ async function phenomOptionsLoaded(selectXPath) {
 // status, prior employment and the question steps), AI for remaining
 // required answers, review and navigation. The review step submits.
 async function phenomRunApplication(options) {
-  const { autofillSettings, ctx: context } = options;
-  const step = (names, fill, review = false) => {
+  const { autofillSettings } = options;
+  const run = formSteps("phenom", options);
+  const step = (names, fill, settings = {}) => {
     for (const name of names)
-      jobsWaitForXPathNodes(
+      run(
         `//form//div[contains(${jobsLowercaseXPath(`@class`)}, '${name.toLowerCase()}')]`,
-      ).then((nodes) => {
-        const reader = JobsControlFields.create(document);
-        return runFormStep("phenom", options, fill, {
-          review,
-          visible: () =>
-            nodes.find(
-              (node) => node.isConnected && (!review || reader.visible(node)),
-            ),
-        });
-      });
+        fill,
+        settings,
+      );
   };
   jobsWaitForCssNodes(JobsPlatformConfig.structure.phenom.submit).then(
     async () =>
@@ -84,13 +75,6 @@ async function phenomRunApplication(options) {
     [`additionalInformation-step`, `workAndEducation-step`],
     phenomFillExperiencePage,
   );
-  jobsWaitForXPathNodes(
-    `//form//div[contains(@class, 'applicationQuestions-step') or contains(@class, 'jobSpecificQuestions-step') or contains(@class, 'applicationQuestionnaire-step')]`,
-  ).then(() =>
-    jobsMountManualAnswerControls(context, [
-      [`//textarea`, `../preceding-sibling::label`],
-    ]),
-  );
   step(
     [
       `applicationQuestions-step`,
@@ -98,6 +82,7 @@ async function phenomRunApplication(options) {
       `applicationQuestionnaire-step`,
     ],
     null,
+    { manualControls: [["//textarea", "../preceding-sibling::label"]] },
   );
   step([`userDetailsAndPreferences-step`], phenomFillPreferencesPage);
   step(
@@ -115,7 +100,11 @@ async function phenomRunApplication(options) {
     ],
     phenomFillDisclosuresAndAgreements,
   );
-  step([`applicationReview-step`, `summary-step`], null, true);
+  const reader = JobsControlFields.create(document);
+  step([`applicationReview-step`, `summary-step`], null, {
+    review: true,
+    match: reader.visible,
+  });
 }
 async function phenomFillPersonalInformation(profile, canProceed = () => true) {
   const person = profileFields(profile);
@@ -158,10 +147,13 @@ async function phenomFillPersonalInformation(profile, canProceed = () => true) {
               )
                 return hold;
             } else if (input) {
-              const outcome = await confirmResume(input, storedId, canProceed, {
-                root: form,
-                start: () => jobsUploadResume(profile.resumeData, () => input),
-              });
+              const outcome = await attachResume(
+                profile.resumeData,
+                input,
+                storedId,
+                canProceed,
+                { root: form },
+              );
               if (outcome?.hold) return hold;
             }
           }
@@ -367,11 +359,9 @@ async function phenomFillPreferencesPage(profile, canProceed = () => true) {
           `websites`,
           jobsProfileWebsiteEntries(profile.websiteData),
           (entry, item) => [
-            {
-              name: "website",
-              find: `${item}//input[contains(@id, 'website')]`,
-              answer: entry.url,
-            },
+            historyFields(entry).url(
+              `${item}//input[contains(@id, 'website')]`,
+            ),
           ],
           canProceed,
         ),
@@ -392,7 +382,7 @@ async function phenomAddEntries(
     add = `${section}//button[contains(@id, 'add-${name}')]`;
   const root = jobsFindXPath(section);
   if (!root) return;
-  if (name === "experienceData" || name === "educationData") {
+  if (name !== "languageData") {
     const path = `${section}//fieldset[contains(@id, '${name}') and contains(@id, '[')]`;
     const item = (index) => `(${path})[${index + 1}]`;
     const rows = () => jobsFindAllXPath(path);
@@ -403,7 +393,9 @@ async function phenomAddEntries(
       canProceed,
       add: () => jobsClick(add, true),
       bindings: (entry, index) => bindings(entry, item(index)),
-      prepare: async (row) => {
+      prepare: async (row, added) => {
+        if (name === "websites" && added)
+          return JobsFormPipeline.settled(root, { canProceed });
         if (name !== "educationData") return;
         for (const key of ["fieldOfStudy", "degree"]) {
           const select = `${item(rows().indexOf(row))}//select[contains(@id, '${key}')]`;

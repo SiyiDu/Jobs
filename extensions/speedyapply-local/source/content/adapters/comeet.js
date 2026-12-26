@@ -6,7 +6,6 @@ import {
 } from "../shared/profile-fields.js";
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsUploadResume } from "../shared/dom-controls.js";
 // The Comeet form runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI
@@ -94,14 +93,16 @@ async function comeetTrackApplication(record = true) {
     jobLink = field(`careers_page_url`);
   if (!jobTitle || !jobLink) return;
   const companyLink = jobLink.split(`/`).slice(0, -2).join(`/`);
-  void jobsReportJobTitle(jobTitle);
-  if (!record) return;
-  jobsWatchConfirmation("comeet", {
-    jobTitle,
-    jobLink,
-    companyName: companyName || undefined,
-    companyLink,
-  });
+  jobsWatchConfirmation(
+    "comeet",
+    {
+      jobTitle,
+      jobLink,
+      companyName: companyName || undefined,
+      companyLink,
+    },
+    record,
+  );
 }
 
 export {

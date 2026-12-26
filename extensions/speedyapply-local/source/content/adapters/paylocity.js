@@ -1,7 +1,5 @@
-import {
-  confirmResume,
-  resumePending,
-} from "../../../src/custom/upload-completion.js";
+import { attachResume } from "../shared/resume.js";
+import { resumePending } from "../../../src/custom/upload-completion.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import {
   disclosureFields,
@@ -19,16 +17,11 @@ import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
-import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import { runFormStep } from "../shared/step-watcher.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
+import { formSteps } from "../shared/step-watcher.js";
 import {
   jobsFindXPath,
   jobsFindAllXPath,
-  jobsUploadResume,
-  jobsWaitForCssNodes,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
 import { jobsFormatProfileMonth } from "../shared/profile-format.js";
@@ -232,9 +225,8 @@ async function paylocityUploadResume(resume, canProceed = () => true) {
       label.textContent.trim() === filename
     );
   };
-  return confirmResume(input, ready, () => canProceed() && !rejected(), {
+  return attachResume(resume, input, ready, () => canProceed() && !rejected(), {
     root: region,
-    start: () => jobsUploadResume(resume, () => input),
   });
 }
 function paylocityAddressFields(prefix, address) {
@@ -313,21 +305,17 @@ async function paylocityFillAcknowledgements() {
 async function paylocityRunApplication(options) {
   const { autofillSettings, ctx: context } = options;
   const page = JobsPlatformConfig.structure.paylocity;
-  const run = (selector, fill) => {
-    void jobsReportJobTitle(paylocityReadApplication().jobTitle);
-    return runFormStep("paylocity", options, fill, {
-      visible: () => document.querySelector(selector),
-    });
-  };
-  const step = (selector, fill) =>
-    jobsWaitForCssNodes(selector).then(() => run(selector, fill));
+  const step = formSteps("paylocity", options, {
+    read: paylocityReadApplication,
+  });
   step(page.infoRoot, paylocityFillInformationPage);
   const screeners =
     "#pcty-wr-apply-screeners,#pcty-wr-apply-references,#pcty-wr-expanded-identity-page";
-  jobsWatchCssPresence(screeners, async () => {
-    await jobsMountManualAnswerControls(context, [[`//textarea`, `..`]]);
-    await run(screeners, null);
-  });
+  jobsWatchCssPresence(screeners, () =>
+    step(() => document.querySelector(screeners), null, {
+      manualControls: [["//textarea", ".."]],
+    }),
+  );
   step(page.eeoRoot, (profile) =>
     paylocityFillDisclosures(profile.employmentData),
   );

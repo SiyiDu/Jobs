@@ -155,6 +155,32 @@ test("a single visible receipt owns the write across concurrent watches, abort a
   );
 });
 
+test("a paused form stops tracking clicks even when its button survives restart", async (t) => {
+  const w = page(t, '<button id="send">Submit</button>');
+  const records = [];
+  w.jobsReportJobTitle = async () => true;
+  w.jobsSaveApplicationRecord = async (record) => records.push(record);
+  const watch = (title) => {
+    const life = new w.AbortController();
+    w.jobsBindLifecycle(life.signal);
+    w.jobsTrackSubmitAttempt("#send", {
+      jobTitle: title,
+      jobLink: w.location.href,
+    });
+    return life;
+  };
+  const button = w.document.querySelector("#send");
+  watch("old").abort();
+  button.click();
+  assert.equal(records.length, 0);
+  watch("current");
+  button.click();
+  assert.deepEqual(
+    records.map((r) => [r.jobTitle, r.jobsSyncProof]),
+    [["current", "submit_attempt"]],
+  );
+});
+
 test("the Workday Review submit click is an attempt, never an ATS confirmation", async (t) => {
   const w = page(
     t,

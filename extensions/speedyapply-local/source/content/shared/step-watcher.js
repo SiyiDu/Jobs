@@ -5,17 +5,28 @@ import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { pageFacts } from "../../../src/custom/page-state.js";
 import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
-import { jobsFormNavigation } from "./dom-controls.js";
+import { switchedPosting } from "../../../src/custom/application-scope.js";
+import { jobsReportJobTitle } from "./runtime-messages.js";
+import {
+  jobsFindAllXPath,
+  jobsFormNavigation,
+  jobsWaitForMarker,
+} from "./dom-controls.js";
 import { jobsMountManualAnswerControls } from "./answer-ui.js";
 
 const pageUrl = () => location.href;
 
 // Register site waits against the posting that opened the adapter. A later
 // step of that posting can have a new URL. Its own read is pinned below.
-export function bindApplication(options, pageKey = pageUrl) {
-  const opened = pageKey();
+export function bindApplication(
+  options,
+  pageKey = pageUrl,
+  bindOnForm = false,
+) {
+  let opened = bindOnForm ? undefined : pageKey();
   return (root, start, settings = {}) => {
     const page = pageKey();
+    opened ??= page;
     if (opened !== page && !JobsJobMatch.same(opened, page)) return;
     return runForm(options, root, start, { ...settings, pageKey });
   };
@@ -87,52 +98,71 @@ export async function runForm(
   }
 }
 
-// A marker identifies the step through preparation. It can disappear during
-// a legitimate upload, so the form owns the rest of the run.
-export async function runFormStep(
-  platform,
-  options,
-  fill,
-  {
-    expected = undefined,
-    review = false,
-    findRoot = pageFacts.root,
-    visible = /** @type {() => unknown} */ (() => true),
-  } = {},
-) {
-  let marker, root;
-  try {
-    marker = visible();
-    if (!marker) return;
-    root = findRoot();
-  } catch (error) {
-    if (!options.ctx?.isInvalid) reportFailure(options.setMessage, error);
-    return;
-  }
-  return runForm(options, root, async ({ current, advance }) => {
-    const sameStep = () => current() && visible() === marker;
-    if (!sameStep()) return;
-    await JobsFormPipeline.settled(root || document.body, {
-      canProceed: sameStep,
-    });
-    const form = findRoot();
-    if (!sameStep() || (root && root !== form)) return;
-    const navigation =
-      expected === null
-        ? { action: "fill", stopBefore: undefined }
-        : jobsFormNavigation(
-            platform,
-            form,
-            options.autofillSettings,
-            expected,
-          );
-    return advance({
-      root: form,
-      review: review && navigation.stopBefore === "submit",
-      ...navigation,
-      fill,
-    });
-  });
+// Register every wait against the opening, not the URL seen when it resolves.
+// Strings wait for a DOM marker. A callback checks a step already observed
+// by the site (e.g. a wizard changing the active heading in place).
+/**
+ * @typedef {{ expected?: "next"|"submit"|null, review?: boolean, manualControls?: string[][],
+ *   read?: () => {jobTitle:string}, closest?: string, match?: (node:Element) => boolean,
+ *   findRoot?: () => Element }} StepOptions
+ * @param {StepOptions} [defaults]
+ */
+export function formSteps(platform, options, defaults = {}) {
+  const opened = location.href;
+  const { ctx, setMessage, autofillSettings } = options;
+  const active = () =>
+    !ctx?.isInvalid &&
+    !ctx?.signal?.aborted &&
+    !switchedPosting(opened, location.href);
+  return async function step(selector, fill, settings = {}) {
+    const {
+      expected,
+      review,
+      manualControls,
+      read,
+      closest,
+      match,
+      findRoot = pageFacts.root,
+    } = { ...defaults, ...settings };
+    try {
+      if (!active()) return;
+      const find =
+        typeof selector === "function"
+          ? selector
+          : match
+            ? () => jobsFindAllXPath(selector).find(match)
+            : () => JobsFormPipeline.locate(selector, document);
+      const marker =
+        typeof selector === "function" ? find() : await jobsWaitForMarker(find);
+      if (!marker || !active() || find() !== marker) return;
+      const form = closest ? () => marker.closest(closest) || marker : findRoot;
+      const root = form();
+      if (read) void jobsReportJobTitle(read().jobTitle);
+      return await runForm(options, root, async ({ current, advance }) => {
+        // A legitimate upload can replace the marker after preparation.
+        const sameStep = () => current() && find() === marker;
+        if (!sameStep()) return;
+        await JobsFormPipeline.settled(root || document.body, {
+          canProceed: sameStep,
+        });
+        const live = form();
+        if (!sameStep() || (root && root !== live)) return;
+        const navigation =
+          expected === null
+            ? { action: "fill", stopBefore: undefined }
+            : jobsFormNavigation(platform, live, autofillSettings, expected);
+        return advance({
+          root: live,
+          review: !!review && navigation.stopBefore === "submit",
+          ...navigation,
+          manualControls,
+          fill,
+        });
+      });
+    } catch (error) {
+      if (active()) reportFailure(setMessage, error);
+    }
+  };
 }
 
 // A step is a live form instance, not a selector that resolves once. Back/Next

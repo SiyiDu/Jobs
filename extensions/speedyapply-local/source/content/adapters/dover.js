@@ -3,8 +3,11 @@ import { profileFields } from "../shared/profile-fields.js";
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
+import {
+  jobsPageSignal,
+  jobsFindXPath,
+  jobsUploadResume,
+} from "../shared/dom-controls.js";
 // The Dover form runs as one page pipeline: declared Profile facts, then the
 // rules, AI for remaining required answers, review and navigation.
 function doverRunApplication(options) {
@@ -44,6 +47,7 @@ async function doverFillApplication(profile, canProceed = () => true) {
 }
 async function doverTrackApplication(record = true, company = "") {
   const titleUrl = location.href;
+  const signal = jobsPageSignal();
   const heading = jobsFindXPath(
       `//a[img]/../following-sibling::div[1]/div | //img/../following-sibling::div[1]/div`,
     ),
@@ -55,7 +59,9 @@ async function doverTrackApplication(record = true, company = "") {
   if (record && !company)
     await JobsDOMWait.until(() => document.title.includes(` at `), {
       timeout: 2000,
+      signal,
     });
+  if (signal?.aborted || titleUrl !== location.href) return;
   const companyName =
       company ||
       document.title.match(/^Apply for .+ at (.+)$/i)?.[1]?.trim() ||
@@ -71,13 +77,15 @@ async function doverTrackApplication(record = true, company = "") {
     window.location.href.match(
       /^(https:\/\/(?:app\.dover\.(?:io|com)\/apply|jobs\.dover\.com)\/[^/?#]+\/[a-f0-9-]+)(?:[/?#]|$)/,
     )?.[1] || ``;
-  void jobsReportJobTitle(jobTitle, titleUrl);
-  if (!record) return;
-  jobsWatchConfirmation("dover", {
-    jobTitle,
-    jobLink,
-    companyLink,
-    companyName,
-  });
+  jobsWatchConfirmation(
+    "dover",
+    {
+      jobTitle,
+      jobLink,
+      companyLink,
+      companyName,
+    },
+    record,
+  );
 }
 export { doverRunApplication, doverFillApplication, doverTrackApplication };

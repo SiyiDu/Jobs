@@ -30,16 +30,15 @@ test("a delayed Profile cannot move a wizard callback to a replacement step", as
   let runs = 0;
   w.JobsAutomatic = { advance: ({ fill }) => fill(() => true) };
   const run = (getProfile) =>
-    w.runFormStep(
-      "adp",
-      {
-        getProfile,
-        setMessage: assert.fail,
-      },
+    w.formSteps("adp", {
+      getProfile,
+      setMessage: assert.fail,
+    })(
+      visible,
       () => {
         runs++;
       },
-      { visible, expected: null },
+      { expected: null },
     );
   await run(async () => {
     visible().replaceWith(visible().cloneNode(true));

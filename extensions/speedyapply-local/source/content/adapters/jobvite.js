@@ -1,4 +1,4 @@
-import { confirmResume } from "../../../src/custom/upload-completion.js";
+import { attachResume } from "../shared/resume.js";
 import {
   addressFields,
   profileFields,
@@ -8,52 +8,28 @@ import {
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { runFormStep } from "../shared/step-watcher.js";
-import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsFindAllXPath,
-  jobsFindXPath,
-  jobsUploadResume,
-  jobsWaitForCssNodes,
-  jobsWaitForXPathNodes,
-} from "../shared/dom-controls.js";
+import { formSteps } from "../shared/step-watcher.js";
+import { jobsFindAllXPath, jobsFindXPath } from "../shared/dom-controls.js";
 import { jobsFormatToday } from "../shared/profile-format.js";
 // Each Jobvite step runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI
 // for remaining required answers, review and navigation.
 async function jobviteRunApplication(options) {
-  const { autofillSettings, ctx: context } = options;
-  const step = (found, fill) =>
-    found.then(async ([node]) => {
-      await jobsMountManualAnswerControls(context, [
-        [
-          `//form[contains(@name, 'applyForm')]//textarea`,
-          `../preceding-sibling::label`,
-        ],
-      ]);
-      return runFormStep("jobvite", options, fill, {
-        visible: () => node.isConnected,
-        findRoot: () =>
-          node.closest(JobsPlatformConfig.structure.jobvite.root) || node,
-      });
-    });
-  step(
-    jobsWaitForCssNodes(JobsPlatformConfig.structure.jobvite.consentRoot),
-    jobviteSelectConsentCountry,
-  );
-  step(
-    jobsWaitForXPathNodes(JobsPlatformConfig.structure.jobvite.firstRootXPath),
-    jobviteFillPersonalInformation,
-  );
-  step(
-    jobsWaitForXPathNodes(JobsPlatformConfig.structure.jobvite.secondRootXPath),
-    jobviteFillDisclosures,
-  );
-  step(
-    jobsWaitForXPathNodes(JobsPlatformConfig.structure.jobvite.thirdRootXPath),
-    jobviteFillDisclosures,
-  );
+  const { autofillSettings } = options;
+  const page = JobsPlatformConfig.structure.jobvite;
+  const step = formSteps("jobvite", options, {
+    closest: page.root,
+    manualControls: [
+      [
+        "//form[contains(@name, 'applyForm')]//textarea",
+        "../preceding-sibling::label",
+      ],
+    ],
+  });
+  step(page.consentRoot, jobviteSelectConsentCountry);
+  step(page.firstRootXPath, jobviteFillPersonalInformation);
+  step(page.secondRootXPath, jobviteFillDisclosures);
+  step(page.thirdRootXPath, jobviteFillDisclosures);
   autofillSettings.saveApplications &&
     jobsWatchConfirmation("jobvite", jobviteReadApplication);
 }
@@ -76,7 +52,8 @@ async function jobviteFillPersonalInformation(
         profile.resumeData?.resumeBase64 &&
         picker &&
         (() =>
-          confirmResume(
+          attachResume(
+            profile.resumeData,
             picker,
             () =>
               picker.files?.length === 1 &&
@@ -87,7 +64,6 @@ async function jobviteFillPersonalInformation(
               pending: !!document.querySelector(
                 'span[ng-show="resumeLoading"]:not(.ng-hide)',
               ),
-              start: () => jobsUploadResume(profile.resumeData, () => picker),
             },
           )),
       personal: () => {

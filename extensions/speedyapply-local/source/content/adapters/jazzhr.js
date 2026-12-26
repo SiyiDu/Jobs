@@ -1,7 +1,5 @@
-import {
-  confirmResume,
-  resumePending,
-} from "../../../src/custom/upload-completion.js";
+import { attachResume } from "../shared/resume.js";
+import { resumePending } from "../../../src/custom/upload-completion.js";
 import { runSinglePage } from "../shared/single-page.js";
 import {
   profileFields,
@@ -13,11 +11,7 @@ import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import {
-  jobsClick,
-  jobsFindXPath,
-  jobsUploadResume,
-} from "../shared/dom-controls.js";
+import { jobsClick, jobsFindXPath } from "../shared/dom-controls.js";
 import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 // The JazzHR form runs as one page pipeline: declared Profile facts, then
 // the rules (age, completed education, veteran status and the other
@@ -83,7 +77,8 @@ async function jazzhrFillApplication(profile, canProceed = () => true) {
           );
           if (input?.cancelled) return null;
           if (!input) return resumePending;
-          return confirmResume(
+          return attachResume(
+            profile.resumeData,
             input,
             () =>
               input.isConnected &&
@@ -91,11 +86,7 @@ async function jazzhrFillApplication(profile, canProceed = () => true) {
               input.files[0].name === profile.resumeData.fileName &&
               !input.validity?.valueMissing,
             canProceed,
-            {
-              timeout: 3000,
-              start: () =>
-                jobsUploadResume(profile.resumeData, `#resumator-resume-value`),
-            },
+            { timeout: 3000 },
           );
         }),
     },

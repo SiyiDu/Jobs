@@ -95,6 +95,7 @@ export function historyFields(entry) {
     (find, options = {}) =>
       value(name, read)(find, { ...options, historyKey: key });
   return {
+    url: identity("url", "website", () => entry.url),
     company: identity("company", "company", () => entry.company),
     title: identity("jobTitle", "title", () => entry.jobTitle),
     description: value("description", () => entry.description),

@@ -3,7 +3,7 @@ import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { jobsWatchReceiptRoute } from "../shared/response-capture.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { runFormStep } from "../shared/step-watcher.js";
+import { formSteps } from "../shared/step-watcher.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsWaitForXPathNodes } from "../shared/dom-controls.js";
@@ -14,6 +14,7 @@ import { jobsWaitForXPathNodes } from "../shared/dom-controls.js";
 async function indeedRunApplication(options) {
   const { autofillSettings, ctx: context } = options;
   const site = `${location.protocol}//${location.hostname.replace(`smartapply.`, ``)}`;
+  const step = formSteps("indeed", options);
   let attempt;
   if (autofillSettings.saveApplications)
     jobsWatchReceiptRoute(context, (url) =>
@@ -25,11 +26,10 @@ async function indeedRunApplication(options) {
       if (!attempt || navigationAction(autofillSettings, "submit") !== "submit")
         return;
       const findRoot = () => JobsPlatformConfig.root(document, "indeed");
-      return runFormStep("indeed", options, null, {
+      return step(findRoot, null, {
         expected: "submit",
         review: true,
         findRoot,
-        visible: findRoot,
       });
     }
     if (
@@ -44,9 +44,8 @@ async function indeedRunApplication(options) {
     const findRoot = () =>
       item.closest(JobsPlatformConfig.structure.indeed.root) ||
       item.closest(JobsPlatformConfig.structure.indeed.main);
-    return runFormStep(
-      "indeed",
-      options,
+    return step(
+      findRoot,
       (_profile, canProceed) =>
         url.pathname.includes(`/demographic-questions/`) &&
         JobsFormPipeline.section(
@@ -60,7 +59,7 @@ async function indeedRunApplication(options) {
             ]),
           { canProceed },
         ),
-      { findRoot, visible: findRoot },
+      { findRoot },
     );
   };
   context.addEventListener(window, `jobs:locationchange`, ({ newUrl: url }) =>

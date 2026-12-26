@@ -127,8 +127,8 @@ function fixture(
       xpath.includes("iCIMS_CandidatePage")
         ? Promise.resolve([doc.querySelector(".iCIMS_CandidatePage")])
         : new Promise(() => {}),
-    jobsUploadResume: (resume, selector) => {
-      uploads.push(doc.querySelector(selector)?.id);
+    jobsUploadResume: (resume, picker) => {
+      uploads.push(picker()?.id);
       select();
       if (upload === "ready") ready();
       else if (upload === "pending") get("_Loading").className = "";

@@ -29,7 +29,7 @@ import { JobsJobMatch } from "../../../src/custom/job-match.js";
 import { oracleJobRoute } from "../../../src/custom/oracle-site.js";
 import { sameOraclePhone } from "../../../src/custom/oracle-controls.js";
 import { readEmailVerification } from "../../../src/custom/email-verification.js";
-import { jobsEnsureResume } from "../shared/dom-controls.js";
+import { jobsEnsureResume } from "../shared/resume.js";
 // Oracle Recruiting Candidate Experience. The host route deliberately excludes
 // Taleo, job descriptions, sign-in and candidate self-service pages.
 // Contact and address names are also used in inline résumé editors.

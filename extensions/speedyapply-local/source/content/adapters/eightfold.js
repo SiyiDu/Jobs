@@ -1,4 +1,4 @@
-import { confirmResume } from "../../../src/custom/upload-completion.js";
+import { attachResume } from "../shared/resume.js";
 import { jobsAccountStep, accountForm } from "../shared/account-fields.js";
 import {
   profileFields,
@@ -19,7 +19,6 @@ import {
   eightfoldAuthEmail,
   eightfoldVisibleAuth,
 } from "../../../src/custom/eightfold-site.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsIgnoredKeywordXPathPredicate,
   jobsKeywordXPathPredicate,
@@ -61,10 +60,7 @@ async function eightfoldFillAlternateApplication(profile) {
         `contains(${lower}, 'country') and not(contains(${lower}, 'phone'))`,
       ),
       {
-        after: (node, canProceed) =>
-          JobsFormPipeline.settled(node.closest(`form`) || document.body, {
-            canProceed,
-          }),
+        after: JobsFormPipeline.settleForm,
       },
     ),
     geo.state(combobox(`contains(${lower}, 'state')`)),
@@ -115,14 +111,16 @@ async function eightfoldTrackAlternateApplication(record = true) {
   const companyLink = careers
     ? careers[1]
     : jobLink.match(/^https?:\/\/[^/]+/)?.[0] || ``;
-  void jobsReportJobTitle(jobTitle);
-  if (!record) return;
-  jobsWatchConfirmation("eightfold", {
-    jobTitle,
-    jobLink,
-    companyLink,
-    companyName,
-  });
+  jobsWatchConfirmation(
+    "eightfold",
+    {
+      jobTitle,
+      jobLink,
+      companyLink,
+      companyName,
+    },
+    record,
+  );
 }
 async function eightfoldFillApplication(profile) {
   const person = profileFields(profile);
@@ -137,10 +135,7 @@ async function eightfoldFillApplication(profile) {
     person.phone(testid(`common-text-input-phone-input`)),
     // The state list is loaded for the chosen country.
     geo.country(`${labelled(`country`)}//input[@role='combobox']`, {
-      after: (node, canProceed) =>
-        JobsFormPipeline.settled(node.closest(`form`) || document.body, {
-          canProceed,
-        }),
+      after: JobsFormPipeline.settleForm,
     }),
     geo.state(`${labelled(`state`)}//input[not(@type='hidden')]`),
     geo.street(eightfoldTextByLabel([`address`, `street`], [`email`])),
@@ -156,13 +151,15 @@ async function eightfoldTrackApplication(record = true) {
     jobLink = page.searchParams.has(`pid`)
       ? `${companyLink}?pid=${page.searchParams.get(`pid`)}`
       : ``;
-  void jobsReportJobTitle(jobTitle);
-  if (!record) return;
-  jobsWatchConfirmation("eightfold", {
-    jobTitle,
-    jobLink,
-    companyLink,
-  });
+  jobsWatchConfirmation(
+    "eightfold",
+    {
+      jobTitle,
+      jobLink,
+      companyLink,
+    },
+    record,
+  );
 }
 // The privacy and resume dialogs reuse the same confirm button identifier.
 const privacyDialog = "//*[contains(@class,'privacyAgreementDialog-')]";
@@ -243,12 +240,13 @@ function eightfoldAttachment(form, file, canProceed) {
     widget.querySelector('[class*="upload-module_upload-list-item-progress"]');
   const attached = () =>
     widget.querySelector('[class*="upload-module_upload-list-item-name__"]');
-  return confirmResume(input, () => !progress() && attached(), canProceed, {
-    root: widget,
-    timeout: 60000,
-    pending: !!progress(),
-    start: () => jobsUploadResume(file, () => input),
-  });
+  return attachResume(
+    file,
+    input,
+    () => !progress() && attached(),
+    canProceed,
+    { root: widget, timeout: 60000, pending: !!progress() },
+  );
 }
 
 // A dialog opened by the main form must never start a second Profile read.

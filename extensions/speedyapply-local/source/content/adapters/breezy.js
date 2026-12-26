@@ -1,15 +1,11 @@
+import { attachResume } from "../shared/resume.js";
 import {
   profileFields,
   consentField,
   disclosureFields,
 } from "../shared/profile-fields.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
-import {
-  confirmResume,
-  hasDifferentResume,
-  resumeFailed,
-  resumeReview,
-} from "../../../src/custom/upload-completion.js";
+import { resumeFailed } from "../../../src/custom/upload-completion.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -19,7 +15,6 @@ import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsUploadResume,
   jobsWaitForCssNodes,
   jobsFormNavigation,
 } from "../shared/dom-controls.js";
@@ -157,7 +152,6 @@ function breezyUploadResume(resume, canProceed, root) {
   // A translated button or a filename alone can appear before parsing ends.
   const inspect = () => {
     if (failed()) return resumeFailed;
-    if (hasDifferentResume(input, resume?.fileName)) return resumeReview;
     const link = area()?.querySelector("a[ng-if='candidate.resume.file_name']");
     return (
       !busy() &&
@@ -171,11 +165,13 @@ function breezyUploadResume(resume, canProceed, root) {
       )
     );
   };
-  return confirmResume(input, inspect, () => root.isConnected && canProceed(), {
-    pending: busy(),
-    timeout: 45000,
-    start: () => jobsUploadResume(resume, () => input),
-  });
+  return attachResume(
+    resume,
+    input,
+    inspect,
+    () => root.isConnected && canProceed(),
+    { pending: busy(), timeout: 45000 },
+  );
 }
 function breezyFormatAddress(address) {
   let text = address.line1;

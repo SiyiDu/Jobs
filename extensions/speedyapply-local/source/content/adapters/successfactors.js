@@ -1,7 +1,5 @@
-import {
-  confirmResume,
-  resumeReview,
-} from "../../../src/custom/upload-completion.js";
+import { attachResume } from "../shared/resume.js";
+import { resumeReview } from "../../../src/custom/upload-completion.js";
 import {
   jobsAccountStep,
   accountForm,
@@ -26,18 +24,16 @@ import { visibleInTree } from "../../../src/custom/control-visibility.js";
 import { requestAccountConsent } from "../../../src/custom/account-consent.js";
 import { matchesAnswerRequest } from "../../../src/custom/answer-proof.js";
 import { text } from "../../../src/custom/field-context.js";
-import { runFormStep } from "../shared/step-watcher.js";
+import { formSteps } from "../shared/step-watcher.js";
 import { jobsStepControl } from "../shared/step-control.js";
 import {
   registrationRoute,
   successFactorsRegistration,
 } from "../../../src/custom/successfactors-entry.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import {
   jobsFindAllXPath,
   jobsFindXPath,
-  jobsUploadResume,
   jobsWaitAndClick,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
@@ -385,9 +381,7 @@ async function successfactorsUploadResume(resume, canProceed = () => true) {
     );
   }
   if (!input?.isConnected || !live()) return resumeReview;
-  return confirmResume(input, accepted, live, {
-    start: () => jobsUploadResume(resume, () => input),
-  });
+  return attachResume(resume, input, accepted, live);
 }
 async function successfactorsFillPersonalInformation(profile) {
   const person = profileFields(profile);
@@ -517,19 +511,22 @@ async function successfactorsTrackApplication(record = true) {
           `//div[@class='customheaderimagecontainer']//a | //img[contains(@class, 'logo')]/..`,
         )
       )?.href || ``;
-  void jobsReportJobTitle(jobTitle);
-  if (!record) return;
-  jobsWatchConfirmation("successfactors", {
-    jobTitle,
-    jobLink: ``,
-    companyLink,
-  });
+  jobsWatchConfirmation(
+    "successfactors",
+    {
+      jobTitle,
+      jobLink: ``,
+      companyLink,
+    },
+    record,
+  );
 }
 // The SuccessFactors application runs as one page pipeline: declared
 // Profile facts, history and disclosures, then the rules, AI for remaining
 // required answers, review and navigation. Sign-in and registration take
 // the saved account.
 async function successfactorsRunApplication(options) {
+  const step = formSteps("successfactors", options);
   const {
     getProfile,
     autofillSettings,
@@ -596,12 +593,9 @@ async function successfactorsRunApplication(options) {
       await successfactorsTrackApplication(
         Boolean(autofillSettings.saveApplications),
       );
-      return runFormStep(
-        "successfactors",
-        options,
-        successfactorsFillApplication,
-        { expected: "submit" },
-      );
+      return step(() => true, successfactorsFillApplication, {
+        expected: "submit",
+      });
     },
   );
 }

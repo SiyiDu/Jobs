@@ -1,5 +1,7 @@
-import { jobsWatchSteps, runForm } from "./step-watcher.js";
+import { jobsWatchSteps, bindApplication } from "./step-watcher.js";
 import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
+import { jobsWatchConfirmation } from "./response-capture.js";
+import { jobsReportJobTitle } from "./runtime-messages.js";
 import { jobsFormNavigation } from "./dom-controls.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 // One observed form owns its Profile, controls and navigation through review.
@@ -8,32 +10,34 @@ export async function runSinglePage(
   options,
   {
     manualControls = [],
+    read = undefined,
     track = undefined,
     fill,
     prepare = undefined,
     onAbsent = undefined,
-    pageKey = () => location.href,
+    pageKey = undefined,
     bindOnForm = false,
   },
 ) {
   const { jobsAdapterId, autofillSettings, ctx } = options;
   const page = JobsPlatformConfig.structure[jobsAdapterId];
-  let posting = bindOnForm ? undefined : pageKey();
+  const runForm = bindApplication(options, pageKey, bindOnForm);
+  const record = Boolean(autofillSettings.saveApplications);
+  if (read && record && page.confirmation)
+    jobsWatchConfirmation(jobsAdapterId, read);
   let tracked = false;
   jobsWatchSteps(
     jobsAdapterId,
-    (form, live) => {
-      posting ??= pageKey();
-      if (posting !== pageKey()) return;
-      return runForm(
-        options,
+    (form, live) =>
+      runForm(
         form,
         async ({ current, advance }) => {
           if (prepare) await prepare(form, current);
           if (!current()) return;
+          if (read) void jobsReportJobTitle(read().jobTitle);
           if (track && !tracked) {
             tracked = true;
-            await track(Boolean(autofillSettings.saveApplications), form);
+            await track(record, form);
           }
           if (!current()) return;
           return advance({
@@ -47,9 +51,8 @@ export async function runSinglePage(
             fill,
           });
         },
-        { live, pageKey },
-      );
-    },
+        { live },
+      ),
     ctx,
     (error) => reportFailure(options.setMessage, error),
     {

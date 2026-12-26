@@ -6,7 +6,7 @@ import {
   receiptJobUrl,
   receiptSite,
 } from "../../../src/custom/receipt-sites.js";
-import { jobsWaitForConfirmation } from "./dom-controls.js";
+import { jobsPageSignal, jobsWaitForConfirmation } from "./dom-controls.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -40,10 +40,17 @@ export async function jobsCaptureMarker(marker, application) {
   return saved;
 }
 
-export function jobsWatchConfirmation(platform, read) {
+// A title is useful even with history disabled. A dynamic reader runs
+// only on the actual receipt (the final title may not exist before then).
+export function jobsWatchConfirmation(platform, read, record = true) {
+  const signal = jobsPageSignal();
+  if (signal?.aborted) return false;
+  if (typeof read !== "function" && read?.jobTitle)
+    void jobsReportJobTitle(read.jobTitle);
+  if (!record) return false;
   const current = () => JobsPlatformConfig.confirmation(document, platform);
   const capture = (marker) => {
-    if (!marker || current() !== marker) return;
+    if (signal?.aborted || !marker || current() !== marker) return;
     // A form can navigate to a dedicated receipt without unloading. Its
     // document observer owns attribution, even if the old form watch fires.
     if (
@@ -119,7 +126,12 @@ export function jobsWatchReceiptRoute(
 // Static metadata belongs only to the location that registered it.
 const delegated = new Set();
 const staticAttempts = new Map();
-export function jobsTrackSubmitAttempt(selector, options, signal = undefined) {
+export function jobsTrackSubmitAttempt(
+  selector,
+  options,
+  signal = jobsPageSignal(),
+) {
+  if (signal?.aborted) return;
   const dynamic = typeof options === "function";
   if (!dynamic) {
     if (JobsJobMatch?.same(options.jobLink, location.href))
@@ -127,7 +139,6 @@ export function jobsTrackSubmitAttempt(selector, options, signal = undefined) {
     if (options.record === false) return;
   }
   const page = location.href;
-  if (signal?.aborted) return;
   if (!dynamic) {
     const previous = staticAttempts.get(selector);
     if (previous?.page === page && !previous.controller.signal.aborted) return;
@@ -172,7 +183,7 @@ export function jobsTrackSubmitAttempt(selector, options, signal = undefined) {
         () => {
           // A wizard can return to review after validation or move to another job.
           if (dynamic) recording = false;
-          onRecorded?.();
+          if (!signal?.aborted && location.href === page) onRecorded?.();
         },
         (error) => {
           recording = false;

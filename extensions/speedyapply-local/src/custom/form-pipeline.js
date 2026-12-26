@@ -834,6 +834,12 @@ export const JobsFormPipeline = Object.freeze({
   write,
   unresolved,
   settled,
+  // A country selection can replace its dependent region controls.
+  settleForm(node, canProceed) {
+    return settled(node.closest("form") || active?.root || document.body, {
+      canProceed,
+    });
+  },
   held,
   quiet,
   section,

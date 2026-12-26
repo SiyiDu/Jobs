@@ -1,3 +1,4 @@
+import { fillHistoryRows } from "../shared/history-rows.js";
 import { fillHistoryEditors } from "../shared/history-editor.js";
 import {
   jobsAccountStep,
@@ -21,7 +22,7 @@ import { bindApplication } from "../shared/step-watcher.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
-import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
+import { JobsDOMWait, waitWhileCurrent } from "../../../src/custom/dom-wait.js";
 import {
   ultiproHostedOrigin,
   ultiproHostedStep,
@@ -242,11 +243,7 @@ async function ultiproFillApplication(profile, canProceed = () => true) {
         JobsFormPipeline.bind([
           // The state list is loaded for the chosen country.
           geo.country(`#Country`, {
-            after: () =>
-              JobsFormPipeline.settled(
-                document.querySelector(`#OpportunityApply`) || document.body,
-                { canProceed },
-              ),
+            after: JobsFormPipeline.settleForm,
           }),
           geo.address1(`#AddressLine1`),
           geo.address2(`#AddressLine2`),
@@ -310,8 +307,8 @@ async function ultiproFillApplication(profile, canProceed = () => true) {
           },
           canProceed,
         ),
-      skills: () => ultiproFillSkills(profile.skillsData),
-      links: () => ultiproFillWebsites(profile.websiteData),
+      skills: () => ultiproFillSkills(profile.skillsData, canProceed),
+      links: () => ultiproFillWebsites(profile.websiteData, canProceed),
       resume: () =>
         profile.resumeData?.resumeBase64 &&
         jobsUploadResume(
@@ -397,78 +394,83 @@ async function ultiproFillDisclosures(employment) {
     ),
   ]);
 }
-// Structure: the Links editor is opened when it is empty; each link row is
-// added at the top with the Add Link button.
-async function ultiproFillWebsites(websites) {
-  const links = jobsProfileWebsiteEntries(websites);
-  const { region, action } = ultiproSection("Links", "链接");
-  const edit = action("Edit Links", "编辑链接");
+// Both inline editors leave saved entries alone. Only the editor we
+// opened may be saved, even if a later step has an identical Save button.
+async function editEmptySection(section, edit, ready, canProceed, fill) {
+  const { region, action } = section;
+  const live = () => JobsPageActions.live(canProceed);
   if (
-    !links.length ||
-    !jobsFindXPath(edit) ||
+    !live() ||
     jobsFindXPath(
       `${region}//ul[contains(@class, 'listtype') and count(li) > 0]`,
-    ) !== null
+    ) ||
+    !jobsClick(action(edit[0], edit[1]), true)
   )
     return;
-  jobsClick(edit, true);
-  if (
-    !(await JobsDOMWait.until(
-      () =>
-        jobsFindXPath(`(${region}//input[@data-automation='url-textbox'])[1]`),
-      { timeout: 5000 },
-    ))
-  )
-    return;
-  for (let index = 0; index < links.length; index++) {
-    const row = (input) =>
-      jobsFindXPath(`(${region}//input[@data-automation='${input}'])[1]`);
-    await JobsFormPipeline.bind([
-      {
-        name: `link-title-${index}`,
-        find: () => row(`title-textbox`),
-        answer: links[index].name,
-      },
-      {
-        name: `link-url-${index}`,
-        find: () => row(`url-textbox`),
-        answer: links[index].url,
-      },
-    ]);
-    if (index < links.length - 1) {
-      const previous = row(`url-textbox`);
-      jobsClick(action("Add Link", "添加链接"), true);
-      if (
-        !(await JobsDOMWait.until(() => row(`url-textbox`) !== previous, {
-          timeout: 5000,
-        }))
-      )
-        break;
-    }
-  }
-  jobsClick(`${region}//button[@data-automation='save-button']`, true);
-}
-// Skills are free-text tags added in the Skills editor.
-async function ultiproFillSkills(skills) {
-  const { region, action } = ultiproSection("Skills", "技能");
-  const edit = action("Edit Skills", "编辑技能");
-  if (
-    !skills?.length ||
-    !jobsFindXPath(edit) ||
-    jobsFindXPath(
-      `${region}//ul[contains(@class, 'listtype') and count(li) > 0]`,
-    )
-  )
-    return;
-  jobsClick(edit, true);
-  const editor = await JobsDOMWait.until(
-    () => jobsFindXPath(`${region}[@aria-expanded='true']`),
-    { timeout: 5000 },
+  const editor = await waitWhileCurrent(
+    document,
+    () => {
+      const root = jobsFindXPath(region);
+      return root instanceof Element && root.matches(ready) && root;
+    },
+    live,
+    5000,
   );
   if (!editor) return;
-  await JobsFormPipeline.bind([skillsField(() => editor, skills)]);
-  const save = editor.querySelector(`[data-automation="save-button"]`);
-  if (save) JobsPageActions.click(save);
+  const current = () =>
+    live() && editor.isConnected && jobsFindXPath(region) === editor;
+  const result = await fill(editor, current);
+  if (result?.hold || !current()) return result;
+  JobsPageActions.click(
+    editor.querySelector('[data-automation="save-button"]'),
+  );
+}
+
+// UltiPro prepends each new link. Pair the title with the chosen URL row.
+async function ultiproFillWebsites(websites, canProceed = () => true) {
+  const links = jobsProfileWebsiteEntries(websites);
+  if (!links.length) return;
+  const section = ultiproSection("Links", "链接");
+  return editEmptySection(
+    section,
+    ["Edit Links", "编辑链接"],
+    ':has(input[data-automation="url-textbox"])',
+    canProceed,
+    (root, live) => {
+      const fields = (type) => [
+        ...root.querySelectorAll(`input[data-automation="${type}-textbox"]`),
+      ];
+      const rows = () => fields("url");
+      const title = (row) => fields("title")[rows().indexOf(row)];
+      return fillHistoryRows({
+        entries: links,
+        root,
+        rows,
+        canProceed: live,
+        identity: (row) => ({ url: row.value }),
+        occupied: (row) => !!title(row)?.value,
+        add: () => jobsClick(section.action("Add Link", "添加链接"), true),
+        bindings: (entry, row) => [
+          { name: "link-title", find: () => title(row), answer: entry.name },
+          historyFields(entry).url(() => row),
+        ],
+      });
+    },
+  );
+}
+
+async function ultiproFillSkills(skills, canProceed = () => true) {
+  if (!skills?.length) return;
+  return editEmptySection(
+    ultiproSection("Skills", "技能"),
+    ["Edit Skills", "编辑技能"],
+    '[aria-expanded="true"]',
+    canProceed,
+    (editor, live) =>
+      JobsFormPipeline.bind([skillsField(() => editor, skills)], {
+        canProceed: live,
+      }),
+  );
 }
 // Structure: each Profile entry is added at the top of its section and
 // edited in its dialog, which closes when saved.

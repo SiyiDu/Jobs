@@ -60,7 +60,8 @@ test("Workday upload waits for completion, targets resume only, and preserves ot
   );
   let uploads = 0,
     finished = false;
-  w.jobsUploadResume = (file, selector, xpath, root) => {
+  w.jobsUploadResume = (file, picker) => {
+    const root = picker().closest("section");
     uploads++;
     assert.equal(
       root.getAttribute("data-fkit-id"),
@@ -90,14 +91,16 @@ test("Workday upload waits for completion, targets resume only, and preserves ot
 });
 test("Workday keeps a visible upload error unresolved even when a filename and delete control exist", async (t) => {
   const w = fixture(t, slot);
-  w.jobsUploadResume = (file, selector, xpath, root) =>
-    root.insertAdjacentHTML(
-      "beforeend",
-      item.replace(
-        "</div>",
-        '<button data-automation-id="delete-file">Delete</button></div>',
-      ) + '<span data-automation-id="inputAlert">Upload failed</span>',
-    );
+  w.jobsUploadResume = (file, picker) =>
+    picker()
+      .closest("section")
+      .insertAdjacentHTML(
+        "beforeend",
+        item.replace(
+          "</div>",
+          '<button data-automation-id="delete-file">Delete</button></div>',
+        ) + '<span data-automation-id="inputAlert">Upload failed</span>',
+      );
   assert.equal(
     (await w.workdayUploadResume(resume)).hold,
     "resume_upload_unconfirmed",

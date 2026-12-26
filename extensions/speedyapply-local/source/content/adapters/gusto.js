@@ -1,17 +1,12 @@
 import { runSinglePage } from "../shared/single-page.js";
 import { profileFields } from "../shared/profile-fields.js";
-import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
 // The Gusto form runs as one page pipeline: declared Profile facts, then the
 // rules, AI for remaining required answers, review and navigation.
 async function gustoRunApplication(options) {
-  const { autofillSettings } = options;
-  runSinglePage(options, {
-    track: () => {
-      void jobsReportJobTitle(gustoReadApplication().jobTitle);
-    },
+  return runSinglePage(options, {
+    read: gustoReadApplication,
     fill: gustoFillApplication,
     manualControls: [
       [
@@ -24,8 +19,6 @@ async function gustoRunApplication(options) {
       ],
     ],
   });
-  autofillSettings.saveApplications &&
-    jobsWatchConfirmation("gusto", gustoReadApplication);
 }
 async function gustoFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);

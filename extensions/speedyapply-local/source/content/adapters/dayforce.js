@@ -1,4 +1,4 @@
-import { confirmResume } from "../../../src/custom/upload-completion.js";
+import { attachResume } from "../shared/resume.js";
 import {
   jobsAccountStep,
   accountForm,
@@ -20,13 +20,10 @@ import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { pageFacts } from "../../../src/custom/page-state.js";
-import { runFormStep } from "../shared/step-watcher.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
+import { formSteps } from "../shared/step-watcher.js";
 import {
   jobsClick,
   jobsFindXPath,
-  jobsUploadResume,
-  jobsWaitForXPathNodes,
   jobsWatchAttribute,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
@@ -82,12 +79,17 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
         const input = document.getElementById(
           "jobPostingApplication_files_resume",
         );
-        return confirmResume(input, () => jobsFindXPath(done), canProceed, {
-          pending: !!document.querySelector(
-            '[test-id="upload-file-item-test"] .ant-upload-list-item-uploading',
-          ),
-          start: () => jobsUploadResume(profile.resumeData, () => input),
-        });
+        return attachResume(
+          profile.resumeData,
+          input,
+          () => jobsFindXPath(done),
+          canProceed,
+          {
+            pending: !!document.querySelector(
+              '[test-id="upload-file-item-test"] .ant-upload-list-item-uploading',
+            ),
+          },
+        );
       },
       personal: async () => {
         if (!(await acceptPrivacy(profile, canProceed))) return privacyHold;
@@ -437,10 +439,9 @@ async function dayforceRunApplication(options) {
     accountSettings,
     ctx: context,
   } = options;
-  const run = (fill, visible) => {
-    void jobsReportJobTitle(dayforceReadApplication().jobTitle);
-    return runFormStep("dayforce", options, fill, { visible });
-  };
+  const step = formSteps("dayforce", options, {
+    read: dayforceReadApplication,
+  });
   const credentialFields =
     "#loginForm #email,#loginForm #password,#registrationForm #emailAddress,#registrationForm #confirmEmailAddress,#registrationForm #password,#registrationForm #confirmPassword";
   if (accountSettings.accountPassword) {
@@ -507,13 +508,7 @@ async function dayforceRunApplication(options) {
       dayforceReadApplication(),
       context.signal,
     );
-  jobsWaitForXPathNodes(
-    `//input[@id='jobPostingApplication_files_resume']`,
-  ).then(() =>
-    run(dayforceFillApplication, () =>
-      document.getElementById("jobPostingApplication_files_resume"),
-    ),
-  );
+  step("#jobPostingApplication_files_resume", dayforceFillApplication);
   const steps = new Map([
     [`equal-employment-opportunity-title`, dayforceFillEqualOpportunity],
     [`disability-form-questionnaire-title`, dayforceFillDisability],
@@ -522,32 +517,27 @@ async function dayforceRunApplication(options) {
   jobsWatchAttribute(
     `//div[@test-id='application-step-questionnaire']//h2[@test-id]`,
     `test-id`,
-    (step) => {
-      step &&
-        run(
-          steps.get(step) || null,
+    (id) => {
+      if (id)
+        step(
           () =>
             document
               .querySelector(
                 '[test-id="application-step-questionnaire"] h2[test-id]',
               )
-              ?.getAttribute("test-id") === step,
+              ?.getAttribute("test-id") === id,
+          steps.get(id) || null,
         );
     },
     true,
   );
-  jobsWaitForXPathNodes(JobsPlatformConfig.structure.dayforce.reviewXPath).then(
-    () =>
-      run(
-        () =>
-          JobsFormPipeline.bind([
-            consentField(
-              "acknowledged",
-              JobsPlatformConfig.structure.dayforce.acknowledgement,
-            ),
-          ]),
-        () => jobsFindXPath(JobsPlatformConfig.structure.dayforce.reviewXPath),
+  step(JobsPlatformConfig.structure.dayforce.reviewXPath, () =>
+    JobsFormPipeline.bind([
+      consentField(
+        "acknowledged",
+        JobsPlatformConfig.structure.dayforce.acknowledgement,
       ),
+    ]),
   );
 }
 function dayforceReadApplication() {

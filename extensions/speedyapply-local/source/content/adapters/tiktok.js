@@ -1,8 +1,6 @@
+import { attachResume } from "../shared/resume.js";
 import { runSinglePage } from "../shared/single-page.js";
-import {
-  confirmResume,
-  resumeReview,
-} from "../../../src/custom/upload-completion.js";
+import { resumeReview } from "../../../src/custom/upload-completion.js";
 import { jobsAccountStep, loginForm } from "../shared/account-fields.js";
 import {
   profileFields,
@@ -16,11 +14,7 @@ import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import {
-  jobsFindXPath,
-  jobsUploadResume,
-  jobsWatchCssPresence,
-} from "../shared/dom-controls.js";
+import { jobsFindXPath, jobsWatchCssPresence } from "../shared/dom-controls.js";
 import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 // The TikTok resume form runs as one page pipeline: declared Profile facts,
 // history, languages and websites, then the rules (work authorization,
@@ -82,14 +76,12 @@ async function tiktokFillApplication(profile, canProceed, form) {
         (() => {
           if (uploaded() && uploaded() !== profile.resumeData.fileName)
             return resumeReview;
-          return confirmResume(
+          return attachResume(
+            profile.resumeData,
             input,
             () => uploaded() === profile.resumeData.fileName,
             canProceed,
-            {
-              root: form,
-              start: () => jobsUploadResume(profile.resumeData, () => input),
-            },
+            { root: form },
           );
         }),
       contact: () =>
@@ -140,18 +132,15 @@ async function tiktokFillApplication(profile, canProceed, form) {
           ];
         }),
       websites: () =>
-        add(`SNS`, jobsProfileWebsiteEntries(websites), ({ url }, item) => [
+        add(`SNS`, jobsProfileWebsiteEntries(websites), (entry, item) => [
           {
             name: "type",
             find: `${item}//div[contains(@id, 'snsType')]`,
-            answer: answers.literalSpec("known-answer", kind(url)),
+            answer: answers.literalSpec("known-answer", kind(entry.url)),
           },
-          {
+          historyFields(entry).url(`${item}//input[contains(@id, 'link')]`, {
             name: "link",
-            historyKey: "url",
-            find: `${item}//input[contains(@id, 'link')]`,
-            answer: url,
-          },
+          }),
         ]),
       disclosures: () => tiktokFillDisclosures(profile),
       consent: () =>

@@ -4,8 +4,7 @@ import { fillHistoryEditors } from "../shared/history-editor.js";
 import { JobsTextDateControls } from "../../../src/custom/text-date-controls.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { jobsEnsureResume } from "../shared/dom-controls.js";
+import { jobsEnsureResume } from "../shared/resume.js";
 // Each Workable form runs as one page pipeline: declared Profile facts and
 // history sections, then the rules, AI for remaining required answers,
 // review and navigation.

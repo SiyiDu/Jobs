@@ -8,14 +8,12 @@ import {
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { runFormStep } from "../shared/step-watcher.js";
+import { formSteps } from "../shared/step-watcher.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsClick,
-  jobsFindXPath,
   jobsUploadResume,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
@@ -26,18 +24,11 @@ async function seekRunApplication(options) {
   const { autofillSettings } = options;
   const current = (name) =>
     `//ol//li//button[@tabindex='0' and @aria-current='step' and contains(., '${name}')]`;
-  const step = (name, fill, last = false) =>
-    jobsWaitForXPathNodes(current(name)).then(() =>
-      runFormStep("seek", options, fill, {
-        expected: last ? "submit" : "next",
-        review: last,
-        visible: () => jobsFindXPath(current(name)),
-      }),
-    );
-  step(`document`, seekFillDocumentsPage);
-  step(`question`, null);
-  step(`SEEK`, seekFillProfilePage);
-  step(`submit`, null, true);
+  const step = formSteps("seek", options, { expected: "next" });
+  step(current("document"), seekFillDocumentsPage);
+  step(current("question"), null);
+  step(current("SEEK"), seekFillProfilePage);
+  step(current("submit"), null, { expected: "submit", review: true });
   jobsWaitForXPathNodes(current(`submit`)).then(() =>
     seekTrackApplication(Boolean(autofillSettings.saveApplications)),
   );
@@ -264,12 +255,14 @@ async function seekTrackApplication(record = true) {
       window.location.href.match(
         /^(https:\/\/www\.seek\.com\.au\/job\/\d+)(?:\/apply.*)?$/,
       )?.[1] || ``;
-  void jobsReportJobTitle(jobTitle);
-  if (!record) return;
-  jobsWatchConfirmation("seek", {
-    jobTitle,
-    jobLink,
-  });
+  jobsWatchConfirmation(
+    "seek",
+    {
+      jobTitle,
+      jobLink,
+    },
+    record,
+  );
 }
 
 export {

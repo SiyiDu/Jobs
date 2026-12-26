@@ -12,12 +12,9 @@ import {
 } from "../../../src/custom/account-consent.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import {
-  confirmResume,
   hasDifferentResume,
   resumeReview,
-  resumeFailed,
 } from "../../../src/custom/upload-completion.js";
-import { controlVisibility } from "../../../src/custom/control-visibility.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
@@ -33,6 +30,7 @@ import {
 // resolve and its watchers stop, so nothing the previous adapter scheduled
 // acts on the page afterwards.
 let pageLifecycle = null;
+export const jobsPageSignal = () => pageLifecycle || undefined;
 function jobsBindLifecycle(signal) {
   pageLifecycle = signal || null;
 }
@@ -352,72 +350,6 @@ function jobsUploadResumeValue(resume, input) {
       jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
   );
 }
-// Keep user-selected files. A different filename is a reason to review the
-// application, never permission to overwrite the attachment.
-/** @param {(visible: (node: Element) => boolean) => string | null} [readAttachment] */
-async function jobsEnsureResume(resume, input, canProceed, readAttachment) {
-  if (!input || !resume?.resumeBase64) return;
-  const name = resume.fileName;
-  const scope = input.closest("form") || input.ownerDocument;
-  const { visible } = controlVisibility(input.ownerDocument);
-  // Remember the boundaries of the resume picker, including when the site
-  // replaces it with the saved file. Never use a neighboring letter's name.
-  const containers = [];
-  for (let part = input.parentElement; part; part = part.parentElement) {
-    if (part.querySelectorAll('input[type="file"]').length > 1) break;
-    containers.push(part);
-    if (part === scope || part.matches('[role="region"],fieldset')) break;
-  }
-  const area = () => containers.findLast((part) => part.isConnected);
-  const busy = () =>
-    [
-      ...(area()?.querySelectorAll(
-        "progress,[role=progressbar],[aria-busy=true]",
-      ) || []),
-    ].some(visible);
-  const receipt = () => {
-    const owner = area();
-    if (
-      !owner ||
-      owner.querySelectorAll('input[type="file"]').length > 1 ||
-      busy()
-    )
-      return null;
-    if (readAttachment) return readAttachment(visible);
-    const saved = [
-      ...owner.querySelectorAll("button,a,span,li,div,p,[data-filename]"),
-    ].find(
-      (item) =>
-        (item.getAttribute("data-filename") === name ||
-          [...item.childNodes].some(
-            (child) =>
-              child.nodeType === 3 && child.textContent.trim() === name,
-          )) &&
-        visible(item),
-    );
-    return saved ? name : null;
-  };
-  const inspect = () => {
-    if (hasDifferentResume(input, name)) return resumeReview;
-    if (
-      [
-        ...scope.querySelectorAll(
-          "input[type=file][data-ui=resume][aria-invalid=true],.attachment-upload-button--waiting input[aria-invalid=true]",
-        ),
-      ].some(visible)
-    )
-      return resumeFailed;
-    const current = receipt();
-    return current && current !== name ? resumeReview : current;
-  };
-  const result = await confirmResume(input, inspect, canProceed, {
-    root: scope,
-    pending: busy(),
-    start: () => jobsUploadResume(resume, () => input),
-    timeout: 15000,
-  });
-  if (result) return { ...result, manualReview: true };
-}
 function jobsDelay(milliseconds) {
   return owned(new Promise((resolve) => setTimeout(resolve, milliseconds)));
 }
@@ -456,6 +388,7 @@ function jobsIsDocumentNode(value) {
 
 export {
   jobsBindLifecycle,
+  until as jobsWaitForMarker,
   jobsWaitForCssNodes,
   jobsFillAccount,
   jobsWatchCssPresence,
@@ -470,7 +403,6 @@ export {
   jobsWaitAndClick,
   jobsWaitAndClickValue,
   jobsPdfFileFromBase64,
-  jobsEnsureResume,
   jobsUploadResume,
   jobsUploadResumeValue,
   jobsDelay,

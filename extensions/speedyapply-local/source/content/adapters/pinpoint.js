@@ -1,8 +1,6 @@
+import { attachResume } from "../shared/resume.js";
 import { runSinglePage } from "../shared/single-page.js";
-import {
-  confirmResume,
-  resumePending,
-} from "../../../src/custom/upload-completion.js";
+import { resumePending } from "../../../src/custom/upload-completion.js";
 import {
   profileFields,
   addressFields,
@@ -21,7 +19,6 @@ import {
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsFindXPath,
-  jobsUploadResume,
   jobsWaitForXPathNodesWithRetry,
 } from "../shared/dom-controls.js";
 // The Pinpoint form runs as one page pipeline: declared Profile facts and
@@ -82,18 +79,15 @@ async function pinpointResume(profile, canProceed, form) {
   const input = find();
   if (!input || (!input.files?.length && !profile.resumeData?.resumeBase64))
     return;
-  return confirmResume(
+  return attachResume(
+    profile.resumeData,
     input,
     () => {
       const current = find();
       return current && pinpointAttached(current);
     },
     canProceed,
-    {
-      root: form,
-      timeout: 15000,
-      start: () => jobsUploadResume(profile.resumeData, find),
-    },
+    { root: form, timeout: 15000 },
   );
 }
 async function pinpointFillApplication(

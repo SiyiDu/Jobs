@@ -1,7 +1,5 @@
-import {
-  confirmResume,
-  resumePending,
-} from "../../../src/custom/upload-completion.js";
+import { attachResume } from "../shared/resume.js";
+import { resumePending } from "../../../src/custom/upload-completion.js";
 import { jobsAccountStep, accountForm } from "../shared/account-fields.js";
 import { workdayAccountNotice } from "../shared/workday-account-notice.js";
 import { isWorkdayReceipt } from "../../../src/custom/receipt-sites.js";
@@ -42,7 +40,6 @@ import {
   jobsClick,
   jobsFindAllXPath,
   jobsFindXPath,
-  jobsUploadResume,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
@@ -205,11 +202,16 @@ function workdayWatchAccountSteps(options) {
   window.addEventListener("pagehide", stop, { once: true });
   inspect();
 }
-async function workdayAddRepeatedSection(addButtonXPath, sectionXPath) {
+async function workdayAddRepeatedSection(
+  addButtonXPath,
+  sectionXPath,
+  canProceed = () => true,
+) {
   const reader = JobsControlFields.create(document),
     url = location.href;
   let scope;
   const failed = () =>
+    !JobsPageActions.live(canProceed) ||
     location.href !== url ||
     reader.pageFailure() ||
     (scope && !reader.visible(scope));
@@ -284,9 +286,8 @@ async function workdayUploadResume(resume, canProceed = () => true) {
     );
   if (!scope.isConnected) return resumePending;
   const input = picker();
-  const hold = await confirmResume(input, completed, canProceed, {
+  const hold = await attachResume(resume, input, completed, canProceed, {
     pending: pending(),
-    start: () => jobsUploadResume(resume, 'input[type="file"]', false, scope),
   });
   if (hold) return hold;
   await JobsFormPipeline.settled(document, { canProceed });
@@ -344,7 +345,7 @@ async function workdayFillExperiencePage(profile, canProceed = () => true) {
         (() => workdayFillSkills(profile.skillsData)),
       websites:
         jobsProfileWebsiteEntries(profile.websiteData || {}).length &&
-        (() => workdayFillWebsites(profile.websiteData)),
+        (() => workdayFillWebsites(profile.websiteData, canProceed)),
     },
     canProceed,
   );
@@ -574,7 +575,7 @@ async function workdayFillLanguages(languages) {
       ]);
   }
 }
-async function workdayFillWebsites(websites) {
+async function workdayFillWebsites(websites, canProceed = () => true) {
   const person = profileFields({ websiteData: websites });
   await JobsFormPipeline.bind([
     person.linkedin(
@@ -603,34 +604,27 @@ async function workdayFillWebsites(websites) {
   // A resumed draft can restore URLs in a different order. Reuse their values;
   // swapping filled rows by Profile position can trigger duplicate validation.
   const panels = `//div[starts-with(@data-automation-id, 'websitePanelSet-') or (starts-with(@aria-labelledby, 'Websites-') and contains(@aria-labelledby, '-panel'))]`,
-    inputs = `${panels}//input[@data-automation-id='website' or @name='url']`,
-    links = [
-      ...new Set(
-        jobsProfileWebsiteEntries(websites).map((entry) => entry.url.trim()),
-      ),
-    ];
-  for (const [index, url] of links.slice(0, 6).entries()) {
-    const fields = jobsFindAllXPath(inputs);
-    if (fields.some((node) => node.value.trim() === url)) continue;
-    const empty = fields.findIndex((node) => !node.value.trim());
-    let target;
-    if (empty >= 0) target = `(${inputs})[${empty + 1}]`;
-    else {
-      const section = `(${panels})[${jobsFindAllXPath(panels).length + 1}]`;
-      await workdayAddRepeatedSection(
+    rows = () => jobsFindAllXPath(panels);
+  return fillBoundHistoryRows({
+    entries: jobsProfileWebsiteEntries(websites).slice(0, 6),
+    rows,
+    canProceed,
+    add: () =>
+      workdayAddRepeatedSection(
         `//button[(contains(@aria-label, 'Add') or contains(@aria-label, 'Add Another')) and (contains(@aria-label, 'Website') or contains(@aria-label, 'Portfolio')) and not(@disabled)] | //div[@aria-labelledby='Websites-section']//button[@data-automation-id='add-button']`,
-        section,
-      );
-      target = `${section}//input[@data-automation-id='website' or @name='url']`;
-    }
-    await JobsFormPipeline.bind([
-      {
-        name: `website-${index}`,
-        find: target,
-        answer: url,
-      },
-    ]);
-  }
+        `(${panels})[${rows().length + 1}]`,
+        canProceed,
+      ),
+    bindings: (entry, index, row) => [
+      historyFields(entry).url(
+        () =>
+          row.querySelector(
+            'input[data-automation-id="website"],input[name="url"]',
+          ),
+        { name: `website-${index}` },
+      ),
+    ],
+  });
 }
 async function workdayFillInformationPage(profile, canProceed = () => true) {
   return JobsFormPipeline.sections(

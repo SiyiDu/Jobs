@@ -1,7 +1,7 @@
 import { runSinglePage } from "../shared/single-page.js";
 import { historyFields, profileFields } from "../shared/profile-fields.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
-import { jobsEnsureResume } from "../shared/dom-controls.js";
+import { jobsEnsureResume } from "../shared/resume.js";
 import { jobsStepControl } from "../shared/step-control.js";
 import { manualSubmitSettings } from "../../../src/custom/autofill-settings.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";

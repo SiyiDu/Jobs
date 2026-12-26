@@ -7,32 +7,21 @@ import {
 } from "../shared/profile-fields.js";
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { runFormStep } from "../shared/step-watcher.js";
+import { formSteps } from "../shared/step-watcher.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsFindXPath,
-  jobsUploadResume,
-  jobsWaitForCssNodes,
-} from "../shared/dom-controls.js";
+import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
 // Each ADP step runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the questions step), AI
 // for remaining required answers, review and navigation. The guest sign-in
 // step is filled only; the attestation step submits.
 async function adpRunApplication(options) {
-  const { accountSettings, autofillSettings, ctx: context } = options;
-  const step = (selector, fill, expected = "next") =>
-    jobsWaitForCssNodes(selector).then(() =>
-      runFormStep("adp", options, fill, {
-        expected,
-        visible: () => document.querySelector(selector),
-      }),
-    );
+  const { accountSettings, autofillSettings } = options;
+  const step = formSteps("adp", options, { expected: "next" });
   step(
     `[name='loginView']`,
     (profile) => adpFillGuestAccount(profile, accountSettings),
-    null,
+    { expected: null },
   );
   step(`.personal-step-container`, adpFillPersonalInformation);
   step(`#resumeUploadContainer`, ({ resumeData }, canProceed) =>
@@ -44,20 +33,21 @@ async function adpRunApplication(options) {
       { canProceed },
     ),
   );
-  jobsWaitForCssNodes(`.questions-main-container`).then(() =>
-    jobsMountManualAnswerControls(context, [
+  step(".questions-main-container", null, {
+    manualControls: [
       [
-        `//div[contains(@class, 'questions-main-container')]//textarea`,
-        `../preceding-sibling::div`,
+        "//div[contains(@class, 'questions-main-container')]//textarea",
+        "../preceding-sibling::div",
       ],
-    ]),
-  );
-  step(`.questions-main-container`, null);
+    ],
+  });
   step(`.self-review-container.personal-step-container`, null);
   step(`.applicationvsid-main-container`, (profile) =>
     adpFillDisclosures(profile.employmentData),
   );
-  step(`.self-attestation-container`, adpFillAttestation, `submit`);
+  step(`.self-attestation-container`, adpFillAttestation, {
+    expected: "submit",
+  });
   autofillSettings.saveApplications &&
     jobsWatchConfirmation("adp", adpReadApplication);
 }

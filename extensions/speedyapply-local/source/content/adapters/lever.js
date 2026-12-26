@@ -6,12 +6,10 @@ import {
   signatureField,
   consentField,
 } from "../shared/profile-fields.js";
-import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { leverReceiptJobUrl } from "../../../src/custom/receipt-sites.js";
-import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsUploadResume } from "../shared/dom-controls.js";
 import { jobsFormatToday } from "../shared/profile-format.js";
@@ -19,12 +17,8 @@ import { jobsFormatToday } from "../shared/profile-format.js";
 // disclosures, then the rules (veteran status and the additional
 // questions), AI for remaining required answers, review and navigation.
 function leverRunApplication(options) {
-  if (options.autofillSettings.saveApplications)
-    jobsWatchConfirmation("lever", leverReadApplication);
   return runSinglePage(options, {
-    prepare: () => {
-      void jobsReportJobTitle(leverReadApplication().jobTitle);
-    },
+    read: leverReadApplication,
     fill: leverFillApplication,
     manualControls: [
       [
