@@ -11,7 +11,7 @@ import {
   ixlForm,
 } from "../../../src/custom/greenhouse-hosted-form.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runForm } from "./step-watcher.js";
 import { jobsUploadResume } from "./dom-controls.js";
 import { jobsTrackSubmitAttempt } from "./response-capture.js";
 
@@ -22,9 +22,9 @@ import { jobsFormatProfileMonth } from "./profile-format.js";
 
 function epicBindings(root, profile) {
   const answers = JobsProfileAnswers;
-  const country = () => root()?.querySelector("#phoneCountry");
+  const country = () => root.querySelector("#phoneCountry");
   const locale =
-    root()?.querySelector(greenhouseResumeInput)?.getAttribute("locale") ||
+    root.querySelector(greenhouseResumeInput)?.getAttribute("locale") ||
     document.documentElement.lang;
   const spec = answers.phoneCountrySpec(profile, locale);
   /** @type {Array<{name: string, find: Function, answer: unknown, revealsFields?: boolean}>} */
@@ -32,7 +32,7 @@ function epicBindings(root, profile) {
     { name: "phone-country", find: country, answer: spec, revealsFields: true },
     {
       name: "phone",
-      find: () => root()?.querySelector('input[name="questions.phone"]'),
+      find: () => root.querySelector('input[name="questions.phone"]'),
       answer: () => {
         const picker = country();
         if (!picker) return profile.contactData.phoneNumber;
@@ -124,92 +124,90 @@ function epicEducation(form, entries, canProceed) {
   });
 }
 
-export async function greenhouseHostedRunApplication({
-  getProfile,
-  setMessage,
-  autofillSettings,
-}) {
-  const root = () => document.querySelector(greenhouseHostedRoot);
-  await JobsFormPipeline.settled(root());
-  const profile = await getProfile();
-  jobsTrackSubmitAttempt(greenhouseHostedSubmit, {
-    jobTitle:
-      document
-        .querySelector("#job-application-mount-point .ja__title-job-title,h1")
-        ?.textContent?.trim() || document.title,
-    jobLink: location.href,
-    companyLink: location.origin,
-    record: Boolean(autofillSettings.saveApplications),
-  });
-  return JobsAutomatic.advance({
-    root: root(),
-    profile,
-    setMessage,
-    ...navigationStep(autofillSettings, "submit"),
-    selector: greenhouseHostedSubmit,
-    fill: async (canProceed) => {
-      const epic = root()?.matches(greenhouseEpicForm);
-      const ixl = root()?.matches(ixlForm);
-      const prefix = epic ? "questions." : "";
-      const person = profileFields(profile);
-      const find = (name) => () =>
-        root()?.querySelector(`input[name="${prefix}${name}"]`);
-      await JobsFormPipeline.bind(
-        [
-          person.firstName(find("first_name"), { name: "first_name" }),
-          person.lastName(find("last_name"), { name: "last_name" }),
-          ...(ixl
-            ? [
-                person.preferredName(find("preferred_name"), {
-                  answer:
-                    (profile.nameData.preferredName &&
-                      profile.nameData.preferredFirstName) ||
-                    profile.nameData.firstName,
-                }),
-              ]
-            : []),
-          person.email(find("email")),
-          ...(epic ? [] : [person.phone(find("phone"))]),
-        ],
-        { canProceed },
-      );
-      if (epic) {
-        await JobsFormPipeline.bind(epicBindings(root, profile), {
-          canProceed,
-        });
-        await JobsFormPipeline.section(
-          "education",
-          () => epicEducation(root(), profile.educationData, canProceed),
-          { canProceed },
-        );
-      }
-      return JobsFormPipeline.section(
-        "resume",
-        () => {
-          const form = root();
-          const input = /** @type {HTMLInputElement} */ (
-            form?.querySelector(greenhouseResumeInput)
-          );
-          if (
-            !input ||
-            input.closest(".fufg__hidden-input") ||
-            input.files?.length ||
-            greenhousePastedResume(form) ||
-            !profile.resumeData?.resumeBase64
-          )
-            return;
-          jobsUploadResume(
-            profile.resumeData,
-            greenhouseResumeInput,
-            false,
-            form,
-          );
-          // Verify the native attachment. The sibling Cover Letter input and
-          // decorative filename text are not evidence of a selected file.
-          if (!input.files?.length) return resumePending;
-        },
-        { canProceed },
-      );
+export function greenhouseHostedRunApplication(options) {
+  const { autofillSettings } = options;
+  const root = document.querySelector(greenhouseHostedRoot);
+  if (!root) return;
+  return runForm(
+    options,
+    root,
+    ({ advance }) => {
+      jobsTrackSubmitAttempt(greenhouseHostedSubmit, {
+        jobTitle:
+          document
+            .querySelector(
+              "#job-application-mount-point .ja__title-job-title,h1",
+            )
+            ?.textContent?.trim() || document.title,
+        jobLink: location.href,
+        companyLink: location.origin,
+        record: Boolean(autofillSettings.saveApplications),
+      });
+      return advance({
+        ...navigationStep(autofillSettings, "submit"),
+        selector: greenhouseHostedSubmit,
+        fill: fillHosted,
+      });
     },
-  });
+    { settle: true },
+  );
+}
+
+async function fillHosted(profile, canProceed, form) {
+  const epic = form.matches(greenhouseEpicForm);
+  const ixl = form.matches(ixlForm);
+  const prefix = epic ? "questions." : "";
+  const person = profileFields(profile);
+  const find = (name) => () =>
+    form.querySelector(`input[name="${prefix}${name}"]`);
+  await JobsFormPipeline.bind(
+    [
+      person.firstName(find("first_name"), { name: "first_name" }),
+      person.lastName(find("last_name"), { name: "last_name" }),
+      ...(ixl
+        ? [
+            person.preferredName(find("preferred_name"), {
+              answer:
+                (profile.nameData.preferredName &&
+                  profile.nameData.preferredFirstName) ||
+                profile.nameData.firstName,
+            }),
+          ]
+        : []),
+      person.email(find("email")),
+      ...(epic ? [] : [person.phone(find("phone"))]),
+    ],
+    { canProceed },
+  );
+  if (epic) {
+    await JobsFormPipeline.bind(epicBindings(form, profile), {
+      canProceed,
+    });
+    await JobsFormPipeline.section(
+      "education",
+      () => epicEducation(form, profile.educationData, canProceed),
+      { canProceed },
+    );
+  }
+  return JobsFormPipeline.section(
+    "resume",
+    () => {
+      const input = /** @type {HTMLInputElement} */ (
+        form.querySelector(greenhouseResumeInput)
+      );
+      if (
+        !input ||
+        input.closest(".fufg__hidden-input") ||
+        input.files?.length ||
+        greenhousePastedResume(form) ||
+        !profile.resumeData?.resumeBase64
+      )
+        return;
+      jobsUploadResume(profile.resumeData, greenhouseResumeInput, false, form);
+      // Verify the native attachment. The sibling Cover Letter input and
+      // decorative filename text are not evidence of a selected file.
+      if (!input.files?.length) return resumePending;
+    },
+    { canProceed },
+  );
 }

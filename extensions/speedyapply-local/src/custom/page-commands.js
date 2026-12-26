@@ -15,6 +15,7 @@ import { JobsSubmissionGuard } from "./submission-guard.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 export function pageCommands({
   session,
+  hasProfile,
   documentId,
   fields,
   root,
@@ -83,12 +84,16 @@ export function pageCommands({
                 avatureMethodChooser(document)
               ? session.phase
               : "unsupported_form");
-    const review = JobsAIReview?.remoteState?.(root());
+    // A command may arrive before the SPA's location change notification.
+    const { profile, profileId } = hasProfile()
+      ? session
+      : { profile: null, profileId: null };
+    const review = profile ? JobsAIReview?.remoteState?.(root()) : null;
     const fingerprint = stableStringify([
       location.href,
       reportedPhase,
-      session.profileId,
-      session.profile?.profileName,
+      profileId,
+      profile?.profileName,
       rows.map((row) => [row.public, row.raw]),
       review,
     ]);
@@ -99,8 +104,7 @@ export function pageCommands({
     const actions = ["inspect"];
     if (
       JobsControlConfig?.enabled === true &&
-      session.profileId &&
-      session.profile &&
+      profile &&
       !session.busy &&
       !session.submitted &&
       reportedPhase === "ai-review" &&
@@ -118,8 +122,7 @@ export function pageCommands({
     }
     if (
       JobsControlConfig?.enabled === true &&
-      session.profileId &&
-      session.profile &&
+      profile &&
       reportedPhase !== "site-error" &&
       reportedPhase !== "email-verification" &&
       !session.busy &&
@@ -144,8 +147,8 @@ export function pageCommands({
       revision,
       url: safeUrl(),
       title: document.title.slice(0, 500),
-      profileId: session.profileId,
-      profileName: session.profile?.profileName || "",
+      profileId,
+      profileName: profile?.profileName || "",
       ats: session.adapter.ats,
       phase: reportedPhase,
       visibility: document.visibilityState,
@@ -248,6 +251,7 @@ export function pageCommands({
           expiresAt: command.expiresAt,
           canProceed: () =>
             session.adapter === owner &&
+            hasProfile() &&
             !session.submitted &&
             (!JobsAIReview?.pending() ||
               (reviewAction &&

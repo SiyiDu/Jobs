@@ -17,6 +17,7 @@ import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { bindApplication } from "../shared/step-watcher.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
@@ -28,12 +29,10 @@ import {
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { format, parse } from "../../../src/date-fns.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitAndClick,
   jobsWaitForXPathNodes,
   jobsFormNavigation,
 } from "../shared/dom-controls.js";
@@ -47,9 +46,19 @@ function ultiproMonthYearParts(monthValue) {
 // status and the other questions), AI for remaining required answers, review
 // and navigation. Sign-in and registration take the saved account.
 async function ultiproRunApplication(options) {
-  const { setMessage, getProfile, autofillSettings, ctx: context } = options;
+  const { getProfile, autofillSettings, ctx: context } = options;
   if (ultiproHostedOrigin(location.href))
     return ultiproRunHostedAccount(options);
+  // Contact anchors may change while UKG is still mounting the application.
+  const ids = new URL(location.href).searchParams.getAll("opportunityId");
+  const runForm = bindApplication(
+    options,
+    /\/OpportunityApply\/?$/i.test(location.pathname) &&
+      ids.length === 1 &&
+      ids[0]
+      ? () => location.origin + location.pathname + location.search
+      : undefined,
+  );
   const credentialFields =
     "#Email,#Password,#ConfirmPassword,.username input,.passphrase input";
   jobsWaitForXPathNodes(`//form[@id='register_form']`).then(async () =>
@@ -81,45 +90,56 @@ async function ultiproRunApplication(options) {
     JobsDOMWait.until(() => JobsPlatformConfig.root(document, "ultipro"), {
       signal: context?.signal,
     });
-  waitForForm().then(async (initial) => {
+  waitForForm().then((initial) => {
     if (!initial || context?.signal?.aborted) return;
-    const profile = await getProfile();
-    const person = profileFields(profile);
-    const root = await waitForForm();
-    if (!root || context?.signal?.aborted) return;
-    // UKG collects contact details separately after hosted authentication.
-    // This step has no credentials and must never inherit application submit.
-    if (root.id === "registrationDetailsForm")
-      return JobsAutomatic.advance({
-        root,
-        profile,
-        setMessage,
-        action: "fill",
-        stopBefore: "create-account",
-        fill: () =>
-          JobsFormPipeline.bind([
-            person.firstName('input[name="firstName"]'),
-            person.lastName('input[name="lastName"]'),
-            person.phone('input[name="phoneNumber"]'),
-            consentField(
-              "privacy",
-              JobsPlatformConfig.structure.ultipro.privacy,
+    return runForm(null, async ({ profile, current, advance }) => {
+      const person = profileFields(profile);
+      const root = await waitForForm();
+      if (!root || !current() || root.id !== initial.id) return;
+      // UKG collects contact details separately after hosted authentication.
+      // This step has no credentials and must never inherit application submit.
+      if (root.id === "registrationDetailsForm")
+        return advance({
+          root,
+          action: "fill",
+          stopBefore: "create-account",
+          fill: (_, canProceed) =>
+            JobsFormPipeline.bind(
+              [
+                person.firstName('input[name="firstName"]'),
+                person.lastName('input[name="lastName"]'),
+                person.phone('input[name="phoneNumber"]'),
+                consentField(
+                  "privacy",
+                  JobsPlatformConfig.structure.ultipro.privacy,
+                ),
+              ],
+              { canProceed },
             ),
-          ]),
+        });
+      const navigated = await advance({
+        root,
+        manualControls: [[`//textarea`, `preceding-sibling::label`]],
+        ...jobsFormNavigation("ultipro", root, autofillSettings),
+        fill: ultiproFillApplication,
       });
-    await jobsMountManualAnswerControls(context, [
-      [`//textarea`, `preceding-sibling::label`],
-    ]);
-    const navigated = await JobsAutomatic.advance({
-      root,
-      profile,
-      setMessage,
-      ...jobsFormNavigation("ultipro", root, autofillSettings),
-      fill: (current) => ultiproFillApplication(profile, current),
+      // Submitting asks whether to continue without further attachments.
+      if (
+        !navigated ||
+        !current() ||
+        JobsAutomatic.state(root)?.navigation !== "submit"
+      )
+        return;
+      const confirm = await JobsDOMWait.until(
+        () =>
+          !current() ||
+          document.querySelector(
+            "button[data-automation='attachments-modal-yes']",
+          ),
+        { signal: context?.signal },
+      );
+      if (current() && confirm) JobsPageActions.click(confirm);
     });
-    // Submitting asks whether to continue without further attachments.
-    if (navigated && JobsAutomatic.state(root)?.navigation === "submit")
-      jobsWaitAndClick(`button[data-automation='attachments-modal-yes']`);
   });
   jobsWatchConfirmation("ultipro", () =>
     ultiproReadApplication(Boolean(autofillSettings.saveApplications)),

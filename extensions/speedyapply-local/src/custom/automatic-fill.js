@@ -93,7 +93,14 @@ function advance(options) {
     }
   // Each form/step owns one attempt. No repeated AI bill or repeated submit.
   const key = fieldKey(root);
-  const old = runs.get(root) || owner?.previous(root, key);
+  // Some SPAs also reuse every input node between distinct postings.
+  const previous = runs.get(root) || owner?.previous(root, key);
+  const old =
+    previous &&
+    (previous.url === location.href ||
+      JobsJobMatch?.same(previous.url, location.href))
+      ? previous
+      : null;
   if (old?.requestFailed && (options.retry || old.owner !== owner)) {
     JobsAIReview.release(root);
     old.superseded = true;
@@ -111,9 +118,7 @@ function advance(options) {
       old.key === key &&
       (old.action === (options.action || "submit") ||
         options.action === "fill")) ||
-      (old.submitted &&
-        (old.url === location.href ||
-          JobsJobMatch?.same(old.url, location.href))))
+      old.submitted)
   ) {
     if (old.phase && stoppedPhases.has(old.phase)) owner?.publish(old.phase);
     return old.task;

@@ -16,10 +16,7 @@ import {
   disclosureFields,
 } from "../shared/profile-fields.js";
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
-import {
-  navigationAction,
-  navigationStep,
-} from "../../../src/custom/autofill-settings.js";
+import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import {
   icimsProfileLogin,
   JobsPlatformConfig,
@@ -31,7 +28,7 @@ import { JobsIcimsControls } from "../../../src/custom/icims-controls.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { bindApplication } from "../shared/step-watcher.js";
 import {
   inspectIcimsProgress,
   readIformStep,
@@ -39,7 +36,6 @@ import {
 import { accountFieldHolds } from "../../../src/custom/account-observation.js";
 import { icimsPasswordPage } from "../../../src/custom/sign-in-scope.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsFillAccount,
   jobsFindXPath,
@@ -392,7 +388,7 @@ async function icimsIdentifyDetails(getProfile, live) {
     expected = initial;
     return blocker;
   }
-  const profile = await getProfile();
+  const profile = await getProfile(current);
   if (!current()) return blocker;
   const answers = JobsProfileAnswers;
   const number = profile?.contactData?.phoneNumber;
@@ -436,67 +432,59 @@ async function icimsIdentifyDetails(getProfile, live) {
 // veteran status and the questions page), AI for remaining required answers,
 // review and navigation. Sign-in pages take the saved account.
 async function icimsRunApplication(options) {
-  const {
-    setMessage,
-    getProfile,
-    autofillSettings,
-    accountSettings,
-    ctx: context,
-  } = options;
+  const runForm = bindApplication(options);
+  const { setMessage, getProfile, autofillSettings, accountSettings } = options;
   const loginFields = accountFields(accountSettings);
 
-  const run = async (fill, navigation) => {
-    void jobsReportJobTitle(icimsReadApplication().jobTitle);
-    const profile = await getProfile();
-    await jobsMountManualAnswerControls(context, [
-      [
-        `//div[contains(@class, 'iCIMS_CandidatePage')]//textarea`,
-        `../preceding-sibling::div`,
-      ],
-      [
-        `//div[contains(@class, 'iCIMS_QuestionsPage')]//textarea`,
-        `../preceding-sibling::div`,
-      ],
-    ]);
-    await JobsAutomatic.advance({
-      profile,
-      setMessage,
-      canProceed: () => !context?.isInvalid,
-      ...navigation,
-      fill: fill && ((canProceed) => fill(profile, canProceed)),
+  const run = (root, fill, prepare) =>
+    runForm(root, async ({ current, advance }) => {
+      void jobsReportJobTitle(icimsReadApplication().jobTitle);
+      const navigation = await prepare(current);
+      if (!current() || !navigation) return;
+      return advance({
+        ...navigation,
+        fill,
+        manualControls: [
+          [
+            `//div[contains(@class, 'iCIMS_CandidatePage')]//textarea`,
+            `../preceding-sibling::div`,
+          ],
+          [
+            `//div[contains(@class, 'iCIMS_QuestionsPage')]//textarea`,
+            `../preceding-sibling::div`,
+          ],
+        ],
+      });
     });
-  };
   const next = (
     target = jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath),
   ) => ({
     ...navigationStep(autofillSettings, "next"),
     target: target || undefined,
   });
-  const runNumberedStep = async (
+  const runNumberedStep = (
     root,
     findTarget,
     readStep,
     lateSelector = undefined,
-  ) => {
-    const step = (await readStep()) || undefined;
-    if (context?.isInvalid || (root && !root.isConnected)) return;
-    const target = findTarget() || undefined;
-    const action = navigationAction(autofillSettings, step);
-    return run(null, {
-      root,
-      target,
-      selector: target ? undefined : lateSelector,
-      action,
-      stopBefore: step,
-      verifyNavigation: async (action) => {
-        if ((await readStep()) !== action)
-          throw Error("iCIMS 表单进度已变化，请检查当前步骤");
-        const currentTarget = findTarget();
-        if (!currentTarget || (target && currentTarget !== target))
-          throw Error("iCIMS 继续按钮已变化，请检查当前步骤");
-      },
+  ) =>
+    run(root, null, async (current) => {
+      const step = (await readStep()) || undefined;
+      if (!current()) return;
+      const target = findTarget() || undefined;
+      return {
+        target,
+        selector: target ? undefined : lateSelector,
+        ...navigationStep(autofillSettings, step),
+        verifyNavigation: async (action) => {
+          if ((await readStep()) !== action)
+            throw Error("iCIMS 表单进度已变化，请检查当前步骤");
+          const currentTarget = findTarget();
+          if (!currentTarget || (target && currentTarget !== target))
+            throw Error("iCIMS 继续按钮已变化，请检查当前步骤");
+        },
+      };
     });
-  };
   // Cross-origin IForms receive their own content script. Run their fields
   // in that document; the portal wrapper cannot own the inner form's answers.
   // Intermediate IForms may say Next or Submit. The enclosing portal's stage
@@ -568,79 +556,81 @@ async function icimsRunApplication(options) {
     }),
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_CandidatePage')]`).then(
-    async ([page]) => {
+    ([page]) => {
       const form = page.closest("form") || page.querySelector("form") || page;
-      const login = form.querySelector(icimsProfileLogin);
-      const password = form.querySelector(
-        '[id="PersonProfileFields.Password"]',
-      );
-      const confirmation = form.querySelector(
-        '[id="PersonProfileFields.Password_Confirm"]',
-      );
-      const profileButton = (name) =>
-        jobsStepControl(
-          { find: 'input[type="submit"],button,[role="button"]', name },
-          form,
+      return run(form, icimsFillCandidateProfile, async (current) => {
+        const login = form.querySelector(icimsProfileLogin);
+        const password = form.querySelector(
+          '[id="PersonProfileFields.Password"]',
         );
-      const existingProfile =
-        jobsStepControl('a[href*="/jobs/logout"],a[href^="logout?"]') ||
-        profileButton("Update Profile");
-      const registering = !existingProfile && login && password && confirmation;
-      // iCIMS also renders "Create a login" when updating an existing
-      // profile. Its password fields can change the candidate's credentials.
-      if (registering)
-        await jobsFillAccount(
-          [
-            loginFields.email(() => login),
-            loginFields.password(() => password),
-            loginFields.password(() => confirmation),
-          ],
-          { canProceed: () => form.isConnected && !context?.isInvalid },
+        const confirmation = form.querySelector(
+          '[id="PersonProfileFields.Password_Confirm"]',
         );
-      if (!form.isConnected || context?.isInvalid) return;
-      // Profile saves belong to the form run, after uploads and review.
-      // Recheck the credential fields the answer scanner deliberately skips.
-      const credentials = [login, password, confirmation].filter(Boolean);
-      const resolveNavigation = () => {
-        const target =
-          profileButton("Update Profile") ||
-          profileButton("Submit Profile") ||
-          (!password &&
-            !confirmation &&
-            (profileButton("Next") || profileButton("Continue")));
-        const ready = registering
-          ? accountFieldHolds(login, accountSettings.accountEmail) &&
-            accountFieldHolds(password, accountSettings.accountPassword) &&
-            accountFieldHolds(confirmation, accountSettings.accountPassword)
-          : ((!password && !confirmation) || existingProfile) &&
-            credentials.every((node) => node.value === node.defaultValue);
-        if (
-          target &&
-          (!target.form || target.form === form) &&
-          inspectIcimsProgress().step === "next" &&
-          ready &&
-          credentials.every((node) => node.isConnected && node.validity.valid)
-        )
-          return next(target);
-        return {
-          action: "fill",
-          stopBefore: registering ? "register-profile" : "update-profile",
-          target: undefined,
-        };
-      };
-      const navigation = resolveNavigation();
-      return run(icimsFillCandidateProfile, {
-        root: form,
-        ...navigation,
-        resolveNavigation,
-        verifyNavigation: () => {
-          const current = resolveNavigation();
+        const profileButton = (name) =>
+          jobsStepControl(
+            { find: 'input[type="submit"],button,[role="button"]', name },
+            form,
+          );
+        const existingProfile =
+          jobsStepControl('a[href*="/jobs/logout"],a[href^="logout?"]') ||
+          profileButton("Update Profile");
+        const registering =
+          !existingProfile && login && password && confirmation;
+        // iCIMS also renders "Create a login" when updating an existing
+        // profile. Its password fields can change the candidate's credentials.
+        if (registering)
+          await jobsFillAccount(
+            [
+              loginFields.email(() => login),
+              loginFields.password(() => password),
+              loginFields.password(() => confirmation),
+            ],
+            { canProceed: current },
+          );
+        if (!current()) return;
+        // Profile saves belong to the form run, after uploads and review.
+        // Recheck the credential fields the answer scanner deliberately skips.
+        const credentials = [login, password, confirmation].filter(Boolean);
+        const resolveNavigation = () => {
+          const target =
+            profileButton("Update Profile") ||
+            profileButton("Submit Profile") ||
+            (!password &&
+              !confirmation &&
+              (profileButton("Next") || profileButton("Continue")));
+          const ready = registering
+            ? accountFieldHolds(login, accountSettings.accountEmail) &&
+              accountFieldHolds(password, accountSettings.accountPassword) &&
+              accountFieldHolds(confirmation, accountSettings.accountPassword)
+            : ((!password && !confirmation) || existingProfile) &&
+              credentials.every((node) => node.value === node.defaultValue);
           if (
-            !current.target ||
-            (navigation.target && navigation.target !== current.target)
+            target &&
+            (!target.form || target.form === form) &&
+            inspectIcimsProgress().step === "next" &&
+            ready &&
+            credentials.every((node) => node.isConnected && node.validity.valid)
           )
-            throw Error("档案或登录信息已变化，请检查当前步骤");
-        },
+            return next(target);
+          return {
+            action: "fill",
+            stopBefore: registering ? "register-profile" : "update-profile",
+            target: undefined,
+          };
+        };
+        const navigation = resolveNavigation();
+        return {
+          ...navigation,
+          resolveNavigation,
+          verifyNavigation: () => {
+            const current = resolveNavigation();
+            if (
+              !current.target ||
+              (navigation.target && navigation.target !== current.target)
+            )
+              throw Error("档案或登录信息已变化，请检查当前步骤");
+          },
+        };
       });
     },
   );
@@ -661,7 +651,11 @@ async function icimsRunApplication(options) {
     },
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_EEOPage')]`).then(() =>
-    run((profile) => icimsFillDisclosures(profile.employmentData), next()),
+    run(
+      undefined,
+      (profile) => icimsFillDisclosures(profile.employmentData),
+      () => next(),
+    ),
   );
   // The nested IForm owns its own progress; the portal must not overwrite it
   // with a blanket manual-completion status.

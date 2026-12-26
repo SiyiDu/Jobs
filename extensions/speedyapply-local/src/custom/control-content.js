@@ -41,9 +41,18 @@ export function initializeControlContent() {
     "select-profile",
     "awaiting_transition",
   ]);
-  let profileVersion = null,
+  let profileCurrent,
+    profileVersion = null,
     runId = crypto.randomUUID(),
     sessionStartedAt = Date.now();
+  function clearProfile() {
+    session.profile = null;
+    session.profileId = null;
+    profileVersion = null;
+    profileCurrent = undefined;
+  }
+  const hasProfile = () =>
+    session.profile && session.profileId && profileCurrent?.();
   const pageState = {
     documentId,
     get runId() {
@@ -77,6 +86,7 @@ export function initializeControlContent() {
     clear: clearCommands,
   } = pageCommands({
     session,
+    hasProfile,
     documentId,
     fields,
     root,
@@ -125,9 +135,7 @@ export function initializeControlContent() {
         clearCommands();
         session.adapter = null;
         releaseSession = null;
-        session.profile = null;
-        session.profileId = null;
-        profileVersion = null;
+        clearProfile();
         session.refill = null;
         session.prepareFill = null;
         JobsDiagnostics?.clear?.();
@@ -207,27 +215,49 @@ export function initializeControlContent() {
       options.setMessage(message, metadata);
       JobsDiagnostics?.phase(session.phase);
     };
-    const getProfile = async () => {
+    // A reused SPA form cannot borrow the previous posting's completed run.
+    options.ctx?.addEventListener?.(window, "jobs:locationchange", () => {
+      if (session.adapter !== owner || !profileCurrent || profileCurrent())
+        return;
+      clearProfile();
+      // A real Next or Submit still owns its pending transition.
+      if (
+        !session.submitted &&
+        !receiptPhase() &&
+        !["awaiting-transition", "submitting"].includes(session.phase)
+      )
+        setMessage("idle");
+    });
+    const getProfile = async (canProceed = undefined) => {
+      const url = location.href;
+      // Check before binding the verified Profile, not just before filling.
+      // A SPA can reuse the same form element for a different opening.
+      const currentPage = canProceed || (() => location.href === url);
+      const check = () => {
+        if (stopped || session.adapter !== owner)
+          throw Error("连接已改变，请重新开始填写");
+        if (!currentPage()) throw Error("页面已改变，请重新检查当前表单。");
+      };
       await registration;
+      check();
       await JobsSubmissionGuard?.verify();
-      if (stopped)
-        throw Error("Extension context invalidated; refresh this page");
+      check();
       if (profileVersion) JobsDiagnostics?.finishRun();
       session.phase = "in-progress";
-      session.profileId = null;
-      profileVersion = null;
-      runId = crypto.randomUUID();
+      clearProfile();
+      const request = crypto.randomUUID();
+      runId = request;
       sessionStartedAt = Date.now();
       JobsDiagnostics?.beginRun();
       try {
         // The original reader begins one fresh round; all later readers verify
         // that same version instead of silently replacing it mid-fill.
         const current = await options.getProfile();
-        if (stopped) throw Error("连接已改变，请重新开始填写");
+        check();
         const after = await chrome.runtime.sendMessage({
           type: "jobs:tab-profile",
         });
-        if (stopped) throw Error("连接已改变，请重新开始填写");
+        check();
         if (after?.error) throw Error(after.error);
         const signature = JobsProfileAnswers?.signature || JSON.stringify;
         if (
@@ -251,12 +281,17 @@ export function initializeControlContent() {
         if (version)
           scope?.setAttribute("data-jobs-profile-version", String(version));
         else scope?.removeAttribute("data-jobs-profile-version");
+        profileCurrent = currentPage;
         session.profile = current;
         session.profileId = after.data.id;
         profileVersion = version;
         return session.profile;
       } catch (error) {
-        if (/Profile|资料/.test(error.message || ""))
+        if (stopped || session.adapter !== owner || request !== runId)
+          throw error;
+        if (!currentPage()) {
+          if (session.phase === "in-progress") setMessage("idle");
+        } else if (/Profile|资料/.test(error.message || ""))
           setMessage(
             "profile-unavailable",
             failureCause("profile-unavailable", error),
@@ -326,7 +361,7 @@ export function initializeControlContent() {
     const scope = root();
     if (
       !session.adapter ||
-      !session.profile ||
+      !hasProfile() ||
       !scope ||
       !fields.visible(target) ||
       !session.pipelineOptions ||
@@ -363,7 +398,8 @@ export function initializeControlContent() {
     )
       throw Error("当前填写或审核尚未结束，请先检查当前状态。");
     const scope = root(),
-      owner = session.adapter;
+      owner = session.adapter,
+      url = location.href;
     if (!scope || !owner || !session.pipelineOptions)
       throw Error("当前没有可填写的申请表单。");
     session.busy = true;
@@ -372,10 +408,14 @@ export function initializeControlContent() {
       // Retry the normal verified read, never replay the adapter's navigation.
       if (session.phase === "profile-unavailable")
         await session.pipelineOptions.getProfile();
-      if (session.adapter !== owner || root() !== scope || session.submitted)
+      if (
+        url !== location.href ||
+        session.adapter !== owner ||
+        root() !== scope ||
+        session.submitted
+      )
         throw Error("页面已改变，请重新检查当前表单。");
-      if (!session.profile || !session.profileId)
-        throw Error("请选择本页 Profile");
+      if (!hasProfile()) throw Error("请选择本页 Profile");
       // The adapter supplies only its field pass. Preparing answers must
       // never replay its Next/Submit target or an obsolete step's bindings.
       const prepare = session.prepareFill;
@@ -394,6 +434,7 @@ export function initializeControlContent() {
           : {}),
         canProceed: () =>
           session.adapter === owner &&
+          hasProfile() &&
           !session.submitted &&
           (!prepare ||
             (session.prepareFill === prepare && prepare.current(scope))),

@@ -2,66 +2,60 @@ import { profileFields, disclosureFields } from "../shared/profile-fields.js";
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { jobsWatchSteps, bindApplication } from "../shared/step-watcher.js";
 import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
-import { JobsAshbyControls } from "../../../src/custom/ashby-controls.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { rememberAshbyForm } from "../../../src/custom/receipt-evidence.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
-async function ashbyRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
-  JobsPageSession?.setAutofill(async () => {
-    const root = document.querySelector(
-        JobsPlatformConfig.structure.ashby.root,
-      ),
-      profile = await getProfile();
-    return JobsAutomatic.advance({
-      root,
-      profile,
-      action: "fill",
-      retry: true,
-      setMessage,
-      fill: (current) => ashbyFillApplication(profile, current),
-    });
+function ashbyRunApplication(options) {
+  const runForm = bindApplication(options);
+  const { setMessage, autofillSettings, ctx } = options;
+  const page = JobsPlatformConfig.structure.ashby;
+  JobsPageSession?.setAutofill(() => {
+    const root = document.querySelector(page.root);
+    if (root)
+      return runForm(root, ({ advance }) =>
+        advance({
+          action: "fill",
+          retry: true,
+          fill: ashbyFillApplication,
+        }),
+      );
   });
-  // Each Ashby form runs as one page pipeline: declared Profile facts and
-  // the questions by rule, then AI for remaining required answers, review
-  // and navigation. Filling starts once the form's fields stop changing.
-  JobsAshbyControls.watch(
-    `//*[@aria-labelledby='job-application-form']//*[contains(@class, 'ashby-application-form-section-container')]`,
-    async (jobsLife) => {
-      await JobsFormPipeline.settled(jobsLife.root, {
-        canProceed: () => jobsLife.current(),
-      });
-      const profile = await getProfile();
-      jobsLife.assertCurrent();
-      await jobsMountManualAnswerControls(context, [
-        [
-          `//div[@aria-labelledby='job-application-form']//div[contains(@class, 'ashby-application-form-section-container')]//textarea`,
-          `preceding-sibling::label`,
-        ],
-      ]);
-      ashbyTrackApplication();
-      await JobsAutomatic.advance({
-        root: jobsLife.root,
-        profile,
-        canProceed: () => jobsLife.current(),
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.ashby.submit,
-        fill: (current) => ashbyFillApplication(profile, current),
-      });
-    },
-    () => setMessage(null),
-    context,
+  jobsWatchSteps(
+    "ashby",
+    (root, live) =>
+      runForm(
+        root,
+        ({ advance }) => {
+          ashbyTrackApplication();
+          return advance({
+            ...navigationStep(autofillSettings, "submit"),
+            selector: page.submit,
+            fill: ashbyFillApplication,
+            manualControls: [
+              [
+                `//div[@aria-labelledby='job-application-form']//div[contains(@class, 'ashby-application-form-section-container')]//textarea`,
+                `preceding-sibling::label`,
+              ],
+            ],
+          });
+        },
+        { live, settle: true },
+      ),
+    ctx,
     (error) => reportFailure(setMessage, error),
+    {
+      onAbsent: () => setMessage(null),
+      findRoot: () =>
+        document
+          .querySelector(
+            page.root + ' [class*="ashby-application-form-section-container"]',
+          )
+          ?.closest(page.root) || null,
+    },
   );
 }
 async function ashbyFillApplication(profile, canProceed = () => true) {

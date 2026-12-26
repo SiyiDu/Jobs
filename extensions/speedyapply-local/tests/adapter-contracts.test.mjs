@@ -22,6 +22,7 @@ test("new routes and adapters cannot take over shared decisions", () => {
     'settings?.["autoSubmit"]',
     "const {autoSubmit:go} = settings",
     "target.click()",
+    "JobsAutomatic.advance(options)",
     "window.close()",
     '({action:"submit"})',
   ])
@@ -58,17 +59,16 @@ test("an Ashby startup failure preserves the Profile reason before the form run"
   const messages = [];
   const { w } = await adapterPage(t, {
     site: "ashby",
-    html: "<main></main>",
-    modules: { doubles: { "ashby-controls": ["JobsAshbyControls"] } },
+    html: '<div aria-labelledby="job-application-form"><div class="ashby-application-form-section-container"><input></div></div>',
   });
-  w.JobsAshbyControls = {
-    ...w.JobsAshbyControls,
-    watch: (_selector, _start, _stop, _context, fail) =>
-      fail(Error("Profile 已删除")),
-  };
+  w.JobsFormPipeline = { ...w.JobsFormPipeline, settled: async () => true };
   await w.ashbyRunApplication({
+    getProfile: async () => {
+      throw Error("Profile 已删除");
+    },
     setMessage: (phase, meta) => messages.push([phase, meta?.reason]),
   });
+  await new Promise((resolve) => w.setTimeout(resolve, 0));
   assert.deepEqual(messages, [["profile-unavailable", "deleted"]]);
 });
 

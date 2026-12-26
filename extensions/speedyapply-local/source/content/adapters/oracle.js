@@ -9,7 +9,7 @@ import {
   oracleHistoryOwner,
 } from "../shared/oracle-history.js";
 import {
-  navigationAction,
+  navigationStep,
   pendingNavigation,
 } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
@@ -21,6 +21,7 @@ import {
 } from "../../../src/custom/control-fields.js";
 import { controlVisibility } from "../../../src/custom/control-visibility.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { bindApplication } from "../shared/step-watcher.js";
 import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
 import { JobsSubmissionGuard } from "../../../src/custom/submission-guard.js";
@@ -233,12 +234,9 @@ async function oracleFillApplication(root, profile, canProceed = () => true) {
     return history || { hold: "oracle_history_pending", manualReview: true };
 }
 
-function oracleRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
+function oracleRunApplication(options) {
+  const runForm = bindApplication(options);
+  const { setMessage, autofillSettings, ctx: context } = options;
   const structure = JobsPlatformConfig.structure.oracle,
     jobUrl = location.href,
     { visible } = JobsControlFields.create(document);
@@ -276,7 +274,7 @@ function oracleRunApplication({
           (button instanceof HTMLButtonElement && button.type === "submit")),
     );
   }
-  const run = async (owner) => {
+  const run = (owner) => {
     if (!current(owner)) return;
     const root = owner.root,
       canProceed = () => current(owner);
@@ -291,16 +289,14 @@ function oracleRunApplication({
         if (buttons.length !== 1 || submit || lastNextUrl === owner.url)
           return { action: "fill", stopBefore: "next" };
         return {
-          action: navigationAction(autofillSettings, "next"),
+          ...navigationStep(autofillSettings, "next"),
           target: buttons[0],
-          stopBefore: "next",
         };
       }
       if (submit?.step === "submit" && lastNextUrl !== owner.url)
         return {
-          action: navigationAction(autofillSettings, "submit"),
+          ...navigationStep(autofillSettings, "submit"),
           target: submit.target,
-          stopBefore: "submit",
         };
       return lastNextUrl === owner.url
         ? { action: "fill" }
@@ -318,22 +314,25 @@ function oracleRunApplication({
     };
     JobsPageSession?.setAutofill(null, prepare);
     setMessage("preparing");
-    const profile = await getProfile();
-    if (!current(owner)) return;
-    JobsSubmissionGuard?.trackManualSubmit(root, structure.manualSubmitText);
-    const fill = () =>
-      JobsAutomatic.advance({
-        root,
-        profile,
-        ...resolveNavigation(),
-        resolveNavigation,
-        retry: true,
-        setMessage,
-        canProceed,
-        fill: (proceed) => fillPage(proceed, profile),
-      });
-    JobsPageSession?.setAutofill(fill, prepare);
-    await fill();
+    return runForm(
+      root,
+      ({ advance }) => {
+        JobsSubmissionGuard?.trackManualSubmit(
+          root,
+          structure.manualSubmitText,
+        );
+        const fill = () =>
+          advance({
+            ...resolveNavigation(),
+            resolveNavigation,
+            retry: true,
+            fill: (profile, proceed) => fillPage(proceed, profile),
+          });
+        JobsPageSession?.setAutofill(fill, prepare);
+        return fill();
+      },
+      { live: canProceed },
+    );
   };
   // Oracle can remount a form before the route changes. Do not replay Next.
   const recordNext = (event) => {

@@ -33,7 +33,7 @@ import {
   JobsWorkdayControls,
   workdaySourcePrompt,
 } from "../../../src/custom/workday-controls.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { bindApplication } from "../shared/step-watcher.js";
 import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
@@ -801,31 +801,6 @@ async function workdayFillQuestionnaire(pageXPath, context) {
     ["//textarea", "ancestor::fieldset[1]//legend"],
   ]);
 }
-async function workdayHandleReviewPage(
-  settings,
-  jobsProfile,
-  setMessage,
-  review = undefined,
-) {
-  JobsDiagnostics?.note(
-    "review_submit_policy",
-    null,
-    navigationAction(settings, "submit") === "submit"
-      ? "auto_submit_enabled"
-      : "auto_submit_disabled",
-  );
-  await JobsAutomatic.advance({
-    root:
-      review ||
-      document.querySelector(JobsPlatformConfig.structure.workday.reviewRoot),
-    profile: jobsProfile,
-    review: true,
-    action: navigationAction(settings, "submit"),
-    stopBefore: "submit",
-    selector: JobsPlatformConfig.structure.workday.next,
-    setMessage,
-  });
-}
 function workdayTrackReviewSubmitClick(record = true, signal = undefined) {
   const heading = () =>
     document.querySelector(`h3, [data-automation-id='jobTitleHeading']`)
@@ -892,54 +867,57 @@ async function workdayFillSelfIdentification(profile) {
   return results[0] || null;
 }
 async function workdayRunApplication(options) {
-  const { setMessage, getProfile, autofillSettings, ctx: context } = options;
+  const runForm = bindApplication(options);
+  const { autofillSettings, ctx: context } = options;
   // Every step is one pipeline run started here; status reports never start another.
   // Observe a person's final click even while a Profile/step read is pending.
   workdayTrackReviewSubmitClick(
     Boolean(autofillSettings.saveApplications),
     context?.signal,
   );
-  const next = JobsPlatformConfig.structure.workday.next;
+  const structure = JobsPlatformConfig.structure.workday;
   const loaded = (xpath) =>
     jobsWaitForXPathNodes(
       `${xpath}[not(contains(${jobsLowercaseXPath(`.`)}, 'loading')) or contains(${jobsLowercaseXPath(`.`)}, 'uploading')]`,
     );
-  // Status belongs to the step's run and, after it, to the status watcher
-  // (field errors are declared in platform-config). This adapter reports
-  // only facts no run knows: a step that could not start, a review policy.
-  async function runStep(fill, stepXPath) {
-    try {
-      await loaded(stepXPath);
-      const root = jobsFindXPath(stepXPath);
-      const url = location.href;
-      const current = () =>
-        !context?.isInvalid && root?.isConnected && location.href === url;
-      if (!current()) return;
-      await JobsFormPipeline.settled(root, { canProceed: current });
-      if (!current() || jobsFindXPath(stepXPath) !== root) return;
-      const profile = await getProfile();
-      if (!current() || jobsFindXPath(stepXPath) !== root) return;
-      JobsDiagnostics?.note("auto_adapter_preparing", null, stepXPath);
-      await JobsAutomatic.advance({
-        root,
-        canProceed: current,
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "next"),
-        selector: next,
-        fill: (current) => fill(profile, current),
-      });
-    } catch (error) {
-      JobsDiagnostics?.note(
-        "auto_adapter_failed",
-        null,
-        error.message || String(error),
-      );
-      reportFailure(setMessage, error);
-    }
-  }
   workdayWatchAccountSteps(options);
-  const structure = JobsPlatformConfig.structure.workday;
+  const start = (root, findRoot, fill = undefined) => {
+    if (!root) return;
+    const review = !fill;
+    return runForm(
+      root,
+      ({ advance }) => {
+        // Recheck the step once at handoff. The run guards this exact node
+        // while writing, so each field does not need a whole-page XPath.
+        if (findRoot() !== root) return;
+        const navigation = navigationStep(
+          autofillSettings,
+          review ? "submit" : "next",
+        );
+        if (review)
+          JobsDiagnostics?.note(
+            "review_submit_policy",
+            null,
+            navigation.action === "submit"
+              ? "auto_submit_enabled"
+              : "auto_submit_disabled",
+          );
+        else
+          JobsDiagnostics?.note(
+            "auto_adapter_preparing",
+            root,
+            root.getAttribute("data-automation-id"),
+          );
+        return advance({
+          ...navigation,
+          selector: structure.next,
+          review,
+          fill,
+        });
+      },
+      { settle: !review },
+    );
+  };
   const steps = [
     [
       structure.resumeRootXPath,
@@ -952,14 +930,8 @@ async function workdayRunApplication(options) {
           { canProceed },
         ),
     ],
-    [
-      structure.infoRootXPath,
-      (profile, canProceed) => workdayFillInformationPage(profile, canProceed),
-    ],
-    [
-      structure.experienceRootXPath,
-      (profile, canProceed) => workdayFillExperiencePage(profile, canProceed),
-    ],
+    [structure.infoRootXPath, workdayFillInformationPage],
+    [structure.experienceRootXPath, workdayFillExperiencePage],
     // These waits resolve once, so each questionnaire page needs its own wait.
     ...structure.questionnaireRootXPaths.map((stepXPath) => [
       stepXPath,
@@ -984,36 +956,19 @@ async function workdayRunApplication(options) {
         ),
     ],
   ];
-  for (const [stepXPath, fill] of steps)
-    jobsWaitForXPathNodes(stepXPath).then(() => runStep(fill, stepXPath));
+  for (const [xpath, fill] of steps)
+    loaded(xpath).then(([root]) =>
+      start(root, () => jobsFindXPath(xpath), fill),
+    );
+  // The Review shell can mount while hidden, before it owns the footer.
   jobsWaitForXPathNodes(structure.reviewRootXPath).then(async () => {
-    try {
-      const reader = JobsControlFields.create(document);
-      const review = await JobsDOMWait.until(
-        () =>
-          [...document.querySelectorAll(structure.reviewRoot)].find(
-            reader.visible,
-          ),
-        { signal: context?.signal },
-      );
-      if (!review || context?.isInvalid) return;
-      const profile = await getProfile();
-      if (context?.isInvalid || !review.isConnected || !reader.visible(review))
-        return;
-      await workdayHandleReviewPage(
-        autofillSettings,
-        profile,
-        setMessage,
-        review,
-      );
-    } catch (error) {
-      JobsDiagnostics?.note(
-        "auto_blocked",
-        null,
-        error.message || String(error),
-      );
-      reportFailure(setMessage, error);
-    }
+    const { visible } = JobsControlFields.create(document);
+    const findReview = () =>
+      [...document.querySelectorAll(structure.reviewRoot)].find(visible);
+    const review = await JobsDOMWait.until(findReview, {
+      signal: context?.signal,
+    });
+    return start(review, findReview);
   });
 }
 
@@ -1036,7 +991,6 @@ export {
   workdayFillAddress,
   workdayFillContact,
   workdayFillQuestionnaire,
-  workdayHandleReviewPage,
   workdayTrackReviewSubmitClick,
   workdayFillSelfIdentification,
   workdayRunApplication,

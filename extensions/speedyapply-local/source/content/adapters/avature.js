@@ -19,7 +19,7 @@ import { educationHistory } from "../../../src/custom/education-history.js";
 import { accountFieldHolds } from "../../../src/custom/account-observation.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { bindApplication } from "../shared/step-watcher.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { manualSubmitSettings } from "../../../src/custom/autofill-settings.js";
@@ -525,13 +525,9 @@ function fillRegistrationPasswords(
 }
 
 async function avatureRunApplication(options) {
-  const {
-    getProfile,
-    setMessage,
-    ctx = undefined,
-    accountSettings = { accountPassword: "" },
-    autofillSettings = {},
-  } = options;
+  const runForm = bindApplication(options);
+  const { accountSettings = { accountPassword: "" }, autofillSettings = {} } =
+    options;
   const page = avaturePage(location.href);
   if (avatureMethodChooser(document)) {
     return avatureAccount(options);
@@ -543,88 +539,86 @@ async function avatureRunApplication(options) {
   void jobsReportJobTitle(
     document.querySelector(".banner__text__title")?.textContent || "",
   );
-  const profile = await getProfile();
-  const reader = JobsControlFields.create(document, () => root);
-  // A combined registration wizard may omit autocomplete on both inputs.
-  // Folder portals also have a separate login/registration state machine.
-  const registrationPage = page?.step === "register";
-  const combinedRegistration = registrationPage && page.key !== "folderId";
-  const passwordSelector = combinedRegistration
-    ? 'input[type="password"]'
-    : 'input[type="password"][autocomplete="new-password"]';
-  const visiblePasswords = () =>
-    [...root.querySelectorAll(passwordSelector)].filter(reader.visible);
-  const passwords = visiblePasswords();
-  const registering = passwords.length > 0;
-  const save = root.querySelector(
-    'button.saveButton[name="save"][type="submit"]',
-  );
-  const registrationSubmit =
-    registering &&
-    save &&
-    reader.visible(save) &&
-    /^submit$/i.test(save.textContent.trim());
-  const notice = root.querySelector(
-    JobsPlatformConfig.structure.avature.notice,
-  );
-  const noticeOnly =
-    !!notice?.textContent.trim() &&
-    reader.visible(notice) &&
-    !root.querySelector(
-      'input:not([type="hidden"],[type="submit"],[type="reset"]),select,textarea,iframe,[contenteditable="true"],[role="checkbox"],[role="combobox"],.WizardFieldInput',
-    ) &&
-    JobsPlatformConfig.formStep(document, "avature", root)?.step === "next";
-  await JobsAutomatic.advance({
-    root,
-    profile,
-    setMessage,
-    review: noticeOnly,
-    ...(registering
-      ? {
-          action: "fill",
-          stopBefore: registrationSubmit ? "submit" : undefined,
+  return runForm(root, ({ advance }) => {
+    const reader = JobsControlFields.create(document, () => root);
+    // A combined registration wizard may omit autocomplete on both inputs.
+    // Folder portals also have a separate login/registration state machine.
+    const registrationPage = page?.step === "register";
+    const combinedRegistration = registrationPage && page.key !== "folderId";
+    const passwordSelector = combinedRegistration
+      ? 'input[type="password"]'
+      : 'input[type="password"][autocomplete="new-password"]';
+    const visiblePasswords = () =>
+      [...root.querySelectorAll(passwordSelector)].filter(reader.visible);
+    const passwords = visiblePasswords();
+    const registering = passwords.length > 0;
+    const save = root.querySelector(
+      'button.saveButton[name="save"][type="submit"]',
+    );
+    const registrationSubmit =
+      registering &&
+      save &&
+      reader.visible(save) &&
+      /^submit$/i.test(save.textContent.trim());
+    const notice = root.querySelector(
+      JobsPlatformConfig.structure.avature.notice,
+    );
+    const noticeOnly =
+      !!notice?.textContent.trim() &&
+      reader.visible(notice) &&
+      !root.querySelector(
+        'input:not([type="hidden"],[type="submit"],[type="reset"]),select,textarea,iframe,[contenteditable="true"],[role="checkbox"],[role="combobox"],.WizardFieldInput',
+      ) &&
+      JobsPlatformConfig.formStep(document, "avature", root)?.step === "next";
+    return advance({
+      review: noticeOnly,
+      ...(registering
+        ? {
+            action: "fill",
+            stopBefore: registrationSubmit ? "submit" : undefined,
+          }
+        : jobsFormNavigation(
+            "avature",
+            root,
+            registrationPage
+              ? manualSubmitSettings(autofillSettings)
+              : autofillSettings,
+          )),
+      fill: async (profile, canProceed) => {
+        if (registering && combinedRegistration)
+          await fillRegistrationPasswords(
+            root,
+            reader,
+            visiblePasswords(),
+            accountSettings,
+            canProceed,
+          );
+        else if (registering && registrationPage)
+          await avatureAccount(options, { canProceed });
+        // Passwords are intentionally absent from the public field scan.
+        const currentPasswords = visiblePasswords();
+        if (
+          registering &&
+          (currentPasswords.length !== passwords.length ||
+            (combinedRegistration && !registrationInputs(currentPasswords)) ||
+            currentPasswords.some(
+              (node) =>
+                !node.value ||
+                node.value !== currentPasswords[0].value ||
+                !node.validity.valid,
+            ))
+        ) {
+          await JobsFormPipeline.bind([professionalSite(profile, root)], {
+            canProceed,
+          });
+          return {
+            hold: "Incomplete registration",
+            phase: "registration-incomplete",
+          };
         }
-      : jobsFormNavigation(
-          "avature",
-          root,
-          registrationPage
-            ? manualSubmitSettings(autofillSettings)
-            : autofillSettings,
-        )),
-    fill: async (canProceed) => {
-      if (registering && combinedRegistration)
-        await fillRegistrationPasswords(
-          root,
-          reader,
-          visiblePasswords(),
-          accountSettings,
-          canProceed,
-        );
-      else if (registering && registrationPage)
-        await avatureAccount(options, { canProceed });
-      // Passwords are intentionally absent from the public field scan.
-      const currentPasswords = visiblePasswords();
-      if (
-        registering &&
-        (currentPasswords.length !== passwords.length ||
-          (combinedRegistration && !registrationInputs(currentPasswords)) ||
-          currentPasswords.some(
-            (node) =>
-              !node.value ||
-              node.value !== currentPasswords[0].value ||
-              !node.validity.valid,
-          ))
-      ) {
-        await JobsFormPipeline.bind([professionalSite(profile, root)], {
-          canProceed,
-        });
-        return {
-          hold: "Incomplete registration",
-          phase: "registration-incomplete",
-        };
-      }
-      return avatureFillApplication(profile, root, canProceed);
-    },
+        return avatureFillApplication(profile, root, canProceed);
+      },
+    });
   });
 }
 export {

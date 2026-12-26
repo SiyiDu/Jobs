@@ -103,6 +103,11 @@ export function checkAdapter(file, source) {
       node.type === "OptionalMemberExpression"
     ) {
       const name = key(node);
+      if (name === "advance" && node.object?.name === "JobsAutomatic")
+        fail(
+          node,
+          "Use runForm to bind the Profile to the current posting before advancing",
+        );
       if (
         routing &&
         !controlLabels.has(node) &&

@@ -1,5 +1,4 @@
 import { catalogOptions } from "./option-catalog.js";
-import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsPageActions } from "./page-actions.js";
 import { writeValue } from "./control-writes.js";
@@ -202,79 +201,6 @@ async function readOptions(
   return catalogOptions(choices);
 }
 
-function watch(xpath, run, onEmpty, ctx, onError = onEmpty) {
-  let current,
-    form,
-    url = "",
-    stopped = false;
-  const check = () => {
-    if (stopped) return;
-    const node = document.evaluate(
-      xpath,
-      document,
-      null,
-      9,
-      null,
-    ).singleNodeValue;
-    if (location.href !== url) {
-      current?.abort();
-      current = null;
-      form = null;
-      url = location.href;
-    }
-    if (!node || node.nodeType !== 1) {
-      onEmpty?.();
-      return;
-    }
-    const next =
-      /** @type {Element} */ (node).closest(
-        JobsPlatformConfig.structure.ashby.root,
-      ) || node;
-    if (next === form) return;
-    current?.abort();
-    current = new AbortController();
-    form = next;
-    const owner = current,
-      initialUrl = location.href;
-    const life = {
-      root: next,
-      signal: owner.signal,
-      submitted: false,
-      current: () =>
-        !stopped &&
-        !owner.signal.aborted &&
-        location.href === initialUrl &&
-        next.isConnected,
-      canConfirm: () =>
-        !stopped && !owner.signal.aborted && location.href === initialUrl,
-      assertCurrent() {
-        if (!this.current()) throw Error("Application form was replaced");
-      },
-    };
-    void Promise.resolve()
-      .then(() => run(life))
-      .catch((error) => {
-        if (life.current()) onError?.(error);
-      });
-  };
-  const observer = new MutationObserver(check);
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-  });
-  const stop = () => {
-    stopped = true;
-    current?.abort();
-    observer.disconnect();
-    window.removeEventListener("popstate", check);
-    window.removeEventListener("hashchange", check);
-  };
-  window.addEventListener("popstate", check);
-  window.addEventListener("hashchange", check);
-  ctx?.onInvalidated?.(stop);
-  check();
-  return stop;
-}
 // A toggle-driven list needs its own adjacent button. Leave ordinary
 // ARIA comboboxes to the shared owner; never use a neighbouring submit.
 function toggleFor(input) {
@@ -310,5 +236,4 @@ export const JobsAshbyControls = Object.freeze({
   },
   chooseFrom,
   readOptions,
-  watch,
 });

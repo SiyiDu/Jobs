@@ -1,15 +1,97 @@
+import { JobsJobMatch } from "../../../src/custom/job-match.js";
+import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { pageFacts } from "../../../src/custom/page-state.js";
 import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
 import { jobsFormNavigation } from "./dom-controls.js";
+import { jobsMountManualAnswerControls } from "./answer-ui.js";
 
-// Wizard adapters supply their step and selector. A late Profile response
-// must not start the old step on a different form.
+const pageUrl = () => location.href;
+
+// Register site waits against the posting that opened the adapter. A later
+// step of that posting can have a new URL. Its own read is pinned below.
+export function bindApplication(options, pageKey = pageUrl) {
+  const opened = pageKey();
+  return (root, start, settings = {}) => {
+    const page = pageKey();
+    if (opened !== page && !JobsJobMatch.same(opened, page)) return;
+    return runForm(options, root, start, { ...settings, pageKey });
+  };
+}
+
+// Bind before the first Profile read. Another posting may reuse both the
+// form and Profile while a request, dialog or editor is pending.
+export async function runForm(
+  { ctx, getProfile, setMessage },
+  root,
+  start,
+  {
+    live = /** @type {() => boolean} */ (() => true),
+    pageKey = pageUrl,
+    settle = false,
+  } = {},
+) {
+  const posting = pageKey();
+  // Leaving A for B and returning to A must not revive A's pending read.
+  let moved = false;
+  const relocated = () => {
+    moved ||= posting !== pageKey();
+  };
+  const current = () =>
+    !moved &&
+    !ctx?.isInvalid &&
+    !ctx?.signal?.aborted &&
+    posting === pageKey() &&
+    (!root || root.isConnected) &&
+    live();
+  window.addEventListener("jobs:locationchange", relocated);
+  try {
+    if (!current()) return;
+    if (settle) {
+      await JobsFormPipeline.settled(root, { canProceed: current });
+      if (!current()) return;
+    }
+    const profile = await getProfile(current);
+    if (!current()) return;
+    // A wizard can provide a more specific root once it is ready.
+    const advance = async ({
+      root: form = root,
+      manualControls,
+      fill,
+      ...navigation
+    }) => {
+      if (!current()) return false;
+      if (manualControls?.length)
+        await jobsMountManualAnswerControls(ctx, manualControls);
+      if (!current() || (form && !form.isConnected)) return false;
+      return JobsAutomatic.advance({
+        ...navigation,
+        root: form,
+        profile,
+        setMessage,
+        canProceed: current,
+        fill:
+          fill && ((proceed, capture) => fill(profile, proceed, form, capture)),
+      });
+    };
+    return await start({ profile, current, advance });
+  } catch (error) {
+    if (current()) {
+      JobsDiagnostics?.note("auto_blocked", root, "form_start");
+      reportFailure(setMessage, error);
+    }
+  } finally {
+    window.removeEventListener("jobs:locationchange", relocated);
+  }
+}
+
+// A marker identifies the step through preparation. It can disappear during
+// a legitimate upload, so the form owns the rest of the run.
 export async function runFormStep(
   platform,
-  { getProfile, setMessage, autofillSettings, ctx },
+  options,
   fill,
   {
     expected = undefined,
@@ -18,38 +100,39 @@ export async function runFormStep(
     visible = /** @type {() => unknown} */ (() => true),
   } = {},
 ) {
-  const url = location.href;
-  const current = () => !ctx?.isInvalid && url === location.href;
+  let marker, root;
   try {
-    const marker = visible();
-    if (!current() || !marker) return;
-    const root = findRoot();
-    const sameStep = () =>
-      current() && visible() === marker && (!root || root.isConnected);
-    const profile = await getProfile();
+    marker = visible();
+    if (!marker) return;
+    root = findRoot();
+  } catch (error) {
+    if (!options.ctx?.isInvalid) reportFailure(options.setMessage, error);
+    return;
+  }
+  return runForm(options, root, async ({ current, advance }) => {
+    const sameStep = () => current() && visible() === marker;
     if (!sameStep()) return;
     await JobsFormPipeline.settled(root || document.body, {
       canProceed: sameStep,
     });
     const form = findRoot();
     if (!sameStep() || (root && root !== form)) return;
-    // A picker can disappear during upload. The runner now owns the form.
     const navigation =
       expected === null
         ? { action: "fill", stopBefore: undefined }
-        : jobsFormNavigation(platform, form, autofillSettings, expected);
-    return await JobsAutomatic.advance({
+        : jobsFormNavigation(
+            platform,
+            form,
+            options.autofillSettings,
+            expected,
+          );
+    return advance({
       root: form,
-      profile,
-      setMessage,
       review: review && navigation.stopBefore === "submit",
-      canProceed: current,
       ...navigation,
-      fill: fill && ((go) => fill(profile, go)),
+      fill,
     });
-  } catch (error) {
-    if (current()) reportFailure(setMessage, error);
-  }
+  });
 }
 
 // A step is a live form instance, not a selector that resolves once. Back/Next

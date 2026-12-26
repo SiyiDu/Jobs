@@ -126,6 +126,28 @@ const reply = (field, value) =>
         source: "ai",
       });
 
+test("identical inputs share one fill only for the same posting", async (t) => {
+  const h = setup('<input name="city" value="Boston">', async () => [], {
+    url: "https://fixture.eightfold.ai/careers/apply?pid=123",
+  });
+  t.after(() => h.close());
+  const fills = [];
+  const pass = () =>
+    h.run({
+      action: "fill",
+      fill: () => {
+        fills.push(h.w.location.search);
+      },
+    });
+  await pass();
+  await pass();
+  h.w.history.replaceState({}, "", "?pid=456");
+  await pass();
+  await pass();
+  assert.deepEqual(fills, ["?pid=123", "?pid=456"]);
+  assert.equal(h.clicks(), 0);
+});
+
 test("resume parsing cannot overwrite an edit made while awaiting review", async () => {
   const h = setup(
     '<label>Current company<input name="org"></label><label>Team<select required><option value="">Choose</option><option value="Platform">Platform</option></select></label>',

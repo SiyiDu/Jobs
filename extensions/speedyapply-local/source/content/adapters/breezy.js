@@ -13,6 +13,7 @@ import {
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { bindApplication } from "../shared/step-watcher.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
@@ -27,71 +28,61 @@ import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 // facts, history and disclosures; every section then gets the rules (veteran
 // status and the questionnaire), AI for remaining required answers, review
 // and navigation to the next section.
-async function breezyRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
+async function breezyRunApplication(options) {
+  const runForm = bindApplication(options);
+  const { setMessage, autofillSettings, ctx: context } = options;
   const [root] = await jobsWaitForCssNodes(
     JobsPlatformConfig.structure.breezy.root,
   );
-  const url = location.href;
-  const live = () =>
-    root?.isConnected && !context?.isInvalid && location.href === url;
-  if (!live()) return;
-  const profile = await getProfile();
-  if (!live()) return;
-  await breezyTrackApplication(Boolean(autofillSettings.saveApplications));
-  const reader = JobsControlFields.create(document, () => root);
-  const shape = () =>
-    reader
-      .scan()
-      .map((row) => row.public.id + ":" + row.public.question)
-      .join("|");
-  let fill = async (current) => {
-    const result = await breezyFillApplication(profile, current, root);
-    if (current() && !result?.hold)
-      await jobsMountManualAnswerControls(context, [
-        [
-          "//textarea[@name='cSummary' or @name='cCoverLetter']",
-          "preceding-sibling::div[contains(@class, 'section-header')][1]",
-        ],
-        ["//div[contains(@class, 'questionnaire-section')]//textarea", ".."],
-      ]);
-    return result;
-  };
-  while (live()) {
-    let before;
-    const done = await JobsAutomatic.advance({
-      root,
-      profile,
-      ...jobsFormNavigation("breezy", root, autofillSettings),
-      setMessage,
-      canProceed: live,
-      fill,
-      // Breezy keeps one container. Changes by the resume parser or the
-      // questionnaire before Next cannot prove that the next page opened.
-      verifyNavigation(action) {
-        if (action === "next") before = shape();
-      },
-    });
-    if (
-      !done ||
-      before === undefined ||
-      JobsAutomatic.state(root)?.navigation !== "next"
-    )
-      return;
-    fill = undefined;
-    const changed = await JobsDOMWait.until(
-      () => !live() || shape() !== before,
-      { root, timeout: 5000 },
-    );
-    if (!changed) {
-      setMessage("plugin-error", { reason: "next_unanswered" });
-      return;
+  if (!root) return;
+  return runForm(root, async ({ current: live, advance }) => {
+    await breezyTrackApplication(Boolean(autofillSettings.saveApplications));
+    const reader = JobsControlFields.create(document, () => root);
+    const shape = () =>
+      reader
+        .scan()
+        .map((row) => row.public.id + ":" + row.public.question)
+        .join("|");
+    let fill = async (profile, current) => {
+      const result = await breezyFillApplication(profile, current, root);
+      if (current() && !result?.hold)
+        await jobsMountManualAnswerControls(context, [
+          [
+            "//textarea[@name='cSummary' or @name='cCoverLetter']",
+            "preceding-sibling::div[contains(@class, 'section-header')][1]",
+          ],
+          ["//div[contains(@class, 'questionnaire-section')]//textarea", ".."],
+        ]);
+      return result;
+    };
+    while (live()) {
+      let before;
+      const done = await advance({
+        ...jobsFormNavigation("breezy", root, autofillSettings),
+        fill,
+        // Breezy keeps one container. Changes by the resume parser or the
+        // questionnaire before Next cannot prove that the next page opened.
+        verifyNavigation(action) {
+          if (action === "next") before = shape();
+        },
+      });
+      if (
+        !done ||
+        before === undefined ||
+        JobsAutomatic.state(root)?.navigation !== "next"
+      )
+        return;
+      fill = undefined;
+      const changed = await JobsDOMWait.until(
+        () => !live() || shape() !== before,
+        { root, timeout: 5000 },
+      );
+      if (!changed && live()) {
+        setMessage("plugin-error", { reason: "next_unanswered" });
+        return;
+      }
     }
-  }
+  });
 }
 async function breezyFillApplication(
   profile,

@@ -91,6 +91,8 @@ function harness(
         saveApplications: true,
       },
       ctx: {
+        addEventListener: (target, name, fn) =>
+          target.addEventListener(name, fn),
         onInvalidated: (callback) => {
           invalidations.push(callback);
         },
@@ -482,6 +484,58 @@ test("page and foreign-extension senders cannot invoke the control listener", as
   } finally {
     h.close();
   }
+});
+
+test("a reused form drops its completed binding before the next posting can request a draft", async (t) => {
+  const h = harness(ashby(textbox));
+  t.after(() => h.close());
+  await h.activate();
+  assert.equal((await h.inspect()).profileId, "ng");
+  h.w.history.replaceState({}, "", "/acme/another/application");
+  // The remote control can inspect the form before the route event fires.
+  const changed = await h.inspect();
+  assert.equal(changed.profileId, null);
+  assert.deepEqual(changed.actions, ["inspect"]);
+  await assert.rejects(h.w.JobsPageSession.draft(), /Profile/);
+  h.w.dispatchEvent(new h.w.Event("jobs:locationchange"));
+  assert.equal((await h.inspect()).profileId, null);
+  await assert.rejects(h.w.JobsPageSession.draft(), /Profile/);
+});
+
+test("a route change during Next drops the binding without undoing the pending click", async (t) => {
+  const h = harness(ashby(textbox), {
+    url: "https://jobs.ashbyhq.com/acme/test/application",
+  });
+  t.after(h.close);
+  await h.activate("ashby", async ({ getProfile, setMessage }) => {
+    await getProfile();
+    setMessage("awaiting-transition");
+  });
+  h.w.history.replaceState({}, "", "?step=2");
+  h.w.dispatchEvent(new h.w.Event("jobs:locationchange"));
+  const next = await h.inspect();
+  assert.equal(next.profileId, null);
+  assert.equal(next.phase, "awaiting-transition");
+});
+
+test("a delayed verification cannot bind the old Profile to a reused form or populate a draft", async (t) => {
+  const h = harness(
+    '<form aria-labelledby="job-application-form"><input name="email"></form>',
+  );
+  t.after(() => h.close());
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (message) => {
+    if (message.type === "jobs:tab-profile")
+      h.w.history.replaceState({}, "", "/acme/another/application");
+    return send(message);
+  };
+  await assert.rejects(h.activate(), /页面已改变/);
+  assert.equal(
+    h.doc.querySelector("form").hasAttribute("data-jobs-profile-id"),
+    false,
+  );
+  assert.notEqual((await h.inspect()).phase, "in-progress");
+  await assert.rejects(h.w.JobsPageSession.draft(), /Profile/);
 });
 
 test("connection invalidation releases the page and a late Profile cannot reactivate it", async () => {
