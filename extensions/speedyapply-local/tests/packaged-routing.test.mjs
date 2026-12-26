@@ -298,6 +298,20 @@ for (const [fromJobs, autoStart, automatic] of [
   });
 }
 
+test("Avature waits for a delayed wizard on a URL that can also show a receipt", async (t) => {
+  const { w, sent } = fixture(t, {
+    url: "https://careers.mantech.com/en_US/careers/JobApplication?jobId=123",
+    initialRun: "started",
+    fromJobs: false,
+  });
+  await new Promise((resolve) => w.setTimeout(resolve, 80));
+  const reads = () => sent.filter((m) => m.type === "jobs:tab-profile");
+  assert.equal(reads().length, 0);
+  w.document.body.innerHTML =
+    '<form class="tpt_wizard"><input class="WizardFieldInput" type="email"></form>';
+  await t.waitFor(() => assert.equal(reads().length, 1), { timeout: 1500 });
+});
+
 for (const instantBack of [false, true]) {
   test(`a posting switch cancels delayed steps until Start (${instantBack ? "immediate Back" : "new form"})`, async (t) => {
     const url = "https://www.tesla.com/careers/search/job/apply/123";

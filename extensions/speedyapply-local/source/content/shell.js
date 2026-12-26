@@ -9,7 +9,10 @@ import {
   redirectMissingQuote,
 } from "../../src/custom/availability-context.js";
 import { puckNavigation } from "../../src/custom/posting-evidence.js";
-import { avatureMethodChooser } from "../../src/custom/avature-site.js";
+import {
+  avatureMethodChooser,
+  avaturePage,
+} from "../../src/custom/avature-site.js";
 import { JobsSubmissionGuard } from "../../src/custom/submission-guard.js";
 import { JobsPlatformConfig } from "../../src/custom/platform-config.js";
 import { JobsOperator } from "../../src/custom/operator-state.js";
@@ -711,6 +714,16 @@ export async function startPage(
   const hostedRedirect = isGreenhouseHostedRedirect(location.href);
   // Some sites reuse an active entry or form URL for their inline receipt.
   // On those routes the receipt needs visible evidence before it owns startup.
+  // Avature mounts the wizard after the URL. Leave the existing watcher
+  // active until the page shows either the form or a real confirmation.
+  if (
+    !route &&
+    ["jobapplication", "application", "register"].includes(
+      avaturePage(location.href)?.step,
+    ) &&
+    !detectApplicationReceipt(document)
+  )
+    return false;
   const structuredForm =
     route?.selector && JobsPlatformConfig.root(document, route.id);
   const receiptOnly =
