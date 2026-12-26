@@ -32,8 +32,6 @@ async function smartrecruitersFillApplication(
   root = document,
 ) {
   const person = profileFields(profile);
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
   const personal = await JobsDOMWait.until(
     () => !canProceed() || root.querySelector("oc-personal-information"),
     { root, timeout: 10000 },
@@ -41,148 +39,140 @@ async function smartrecruitersFillApplication(
   if (!canProceed()) return;
   if (!personal)
     return { hold: "Personal information did not load", manualReview: true };
-  await section(`contact`, () => smartrecruitersFillContact(profile));
-  const addEntries = async (name, entries, bindings) => {
-    const saved = await section(name, () =>
-      smartrecruitersAddEntries(
-        name,
-        entries ?? [],
-        bindings,
-        canProceed,
-        root,
-      ),
-    );
-    return saved === null
-      ? {
-          hold: name + " entry was not saved",
-          historySection: name,
-          manualReview: true,
-        }
-      : saved;
-  };
-  const employment = await addEntries(
-    `experience`,
-    profile.jobData,
-    (entry) => {
-      const recordFields = historyFields(entry);
-      return [
-        {
-          name: "title",
-          find: `[data-test='job-title-autocomplete']`,
-          answer: JobsProfileAnswers.literalSpec(
-            "known-answer",
-            entry.jobTitle,
-          ),
-        },
-        {
-          name: "company",
-          find: `[data-test='company-autocomplete']`,
-          answer: JobsProfileAnswers.literalSpec("known-answer", entry.company),
-        },
-        {
-          name: "location",
-          find: `[data-test='location-autocomplete']`,
-          answer: JobsProfileAnswers.locationSpec(entry.location),
-        },
-        recordFields.description(
-          `[data-test='experience-description'] spl-textarea`,
-        ),
-        {
-          name: "from",
-          find: `[data-test='experience-date-from'] spl-date-field`,
-          answer:
-            entry.startDate &&
-            jobsFormatProfileMonth(entry.startDate, `yyyy-MM-dd`),
-        },
-        {
-          name: "to",
-          find: `[data-test='experience-date-to'] spl-date-field`,
-          answer: entry.currentlyWorkHere
-            ? undefined
-            : jobsFormatProfileMonth(entry.endDate, `yyyy-MM-dd`),
-        },
-        recordFields.current(`[data-test='experience-current'] spl-checkbox`),
-      ];
-    },
-  );
-  const education =
-    !employment?.hold &&
-    (await addEntries(`education`, profile.educationData, (entry) => {
-      const recordFields = historyFields(entry);
-      return [
-        recordFields.schoolOption(`[data-test='institution-autocomplete']`, {
-          name: "institution",
+  const addEntries = (name, entries, bindings) =>
+    smartrecruitersAddEntries(name, entries ?? [], bindings, canProceed, root);
+  return JobsFormPipeline.sections(
+    {
+      contact: () => smartrecruitersFillContact(profile),
+      experience: () =>
+        addEntries(`experience`, profile.jobData, (entry) => {
+          const recordFields = historyFields(entry);
+          return [
+            {
+              name: "title",
+              find: `[data-test='job-title-autocomplete']`,
+              answer: JobsProfileAnswers.literalSpec(
+                "known-answer",
+                entry.jobTitle,
+              ),
+            },
+            {
+              name: "company",
+              find: `[data-test='company-autocomplete']`,
+              answer: JobsProfileAnswers.literalSpec(
+                "known-answer",
+                entry.company,
+              ),
+            },
+            {
+              name: "location",
+              find: `[data-test='location-autocomplete']`,
+              answer: JobsProfileAnswers.locationSpec(entry.location),
+            },
+            recordFields.description(
+              `[data-test='experience-description'] spl-textarea`,
+            ),
+            {
+              name: "from",
+              find: `[data-test='experience-date-from'] spl-date-field`,
+              answer:
+                entry.startDate &&
+                jobsFormatProfileMonth(entry.startDate, `yyyy-MM-dd`),
+            },
+            {
+              name: "to",
+              find: `[data-test='experience-date-to'] spl-date-field`,
+              answer: entry.currentlyWorkHere
+                ? undefined
+                : jobsFormatProfileMonth(entry.endDate, `yyyy-MM-dd`),
+            },
+            recordFields.current(
+              `[data-test='experience-current'] spl-checkbox`,
+            ),
+          ];
         }),
-        recordFields.major(`[data-test='education-major'] spl-input`),
-        recordFields.degree(`[data-test='education-degree'] spl-input`),
-        {
-          name: "from",
-          find: `[data-test='education-date-from'] spl-date-field`,
-          answer:
-            entry.startDate &&
-            jobsFormatProfileMonth(entry.startDate, `yyyy-MM-dd`),
-        },
-        {
-          name: "to",
-          find: `[data-test='education-date-to'] spl-date-field`,
-          answer: jobsFormatProfileMonth(
-            educationHistory(entry).attendanceEnd,
-            `yyyy-MM-dd`,
-          ),
-        },
-        {
-          name: "current",
-          find: `[data-test='education-current'] spl-checkbox`,
-          checked: educationHistory(entry).attending,
-        },
-      ];
-    }));
-  await section(`websites`, () =>
-    JobsFormPipeline.bind([
-      person.linkedin(`#linkedin-input`),
-      person.twitter(`#twitter-input`),
-      person.website(`#website-input`),
-    ]),
-  );
-  const resume = await section(`resume`, async () => {
-    const find = () => root.querySelector(`[data-test="resume-upload"]`);
-    const host = find();
-    if (
-      !profile.resumeData?.resumeBase64 ||
-      !host?.shadowRoot ||
-      !JobsPageActions.live(canProceed)
-    )
-      return;
-    const state = (node) =>
-      JobsShadowControls.resumeState(node, profile.resumeData.fileName);
-    const review = { hold: "Review the resume attachment", manualReview: true };
-    const existing = state(host);
-    if (existing === "mismatch") return review;
-    if (existing === "saved") return;
-    if (!existing)
-      jobsUploadResume(
-        profile.resumeData,
-        `input[type="file"]`,
-        false,
-        host.shadowRoot,
-      );
-    const result = await JobsDOMWait.until(
-      () => {
-        if (!JobsPageActions.live(canProceed)) return "stopped";
-        const current = find();
-        const field = current && JobsShadowControls.describe(current);
-        if (field?.invalid) return "failed";
-        return field?.value ? state(current) : null;
+      education: () =>
+        addEntries(`education`, profile.educationData, (entry) => {
+          const recordFields = historyFields(entry);
+          return [
+            recordFields.schoolOption(
+              `[data-test='institution-autocomplete']`,
+              {
+                name: "institution",
+              },
+            ),
+            recordFields.major(`[data-test='education-major'] spl-input`),
+            recordFields.degree(`[data-test='education-degree'] spl-input`),
+            {
+              name: "from",
+              find: `[data-test='education-date-from'] spl-date-field`,
+              answer:
+                entry.startDate &&
+                jobsFormatProfileMonth(entry.startDate, `yyyy-MM-dd`),
+            },
+            {
+              name: "to",
+              find: `[data-test='education-date-to'] spl-date-field`,
+              answer: jobsFormatProfileMonth(
+                educationHistory(entry).attendanceEnd,
+                `yyyy-MM-dd`,
+              ),
+            },
+            {
+              name: "current",
+              find: `[data-test='education-current'] spl-checkbox`,
+              checked: educationHistory(entry).attending,
+            },
+          ];
+        }),
+      websites: () =>
+        JobsFormPipeline.bind([
+          person.linkedin(`#linkedin-input`),
+          person.twitter(`#twitter-input`),
+          person.website(`#website-input`),
+        ]),
+      resume: async () => {
+        const find = () => root.querySelector(`[data-test="resume-upload"]`);
+        const host = find();
+        if (
+          !profile.resumeData?.resumeBase64 ||
+          !host?.shadowRoot ||
+          !JobsPageActions.live(canProceed)
+        )
+          return;
+        const state = (node) =>
+          JobsShadowControls.resumeState(node, profile.resumeData.fileName);
+        const review = {
+          hold: "Review the resume attachment",
+          manualReview: true,
+        };
+        const existing = state(host);
+        if (existing === "mismatch") return review;
+        if (existing === "saved") return;
+        if (!existing)
+          jobsUploadResume(
+            profile.resumeData,
+            `input[type="file"]`,
+            false,
+            host.shadowRoot,
+          );
+        const result = await JobsDOMWait.until(
+          () => {
+            if (!JobsPageActions.live(canProceed)) return "stopped";
+            const current = find();
+            const field = current && JobsShadowControls.describe(current);
+            if (field?.invalid) return "failed";
+            return field?.value ? state(current) : null;
+          },
+          { timeout: 15000 },
+        );
+        if (result === "mismatch") return review;
+        if (result === "failed") return { hold: "Resume upload failed" };
+        if (result !== "saved") return { hold: "Resume upload not confirmed" };
       },
-      { timeout: 15000 },
-    );
-    if (result === "mismatch") return review;
-    if (result === "failed") return { hold: "Resume upload failed" };
-    if (result !== "saved") return { hold: "Resume upload not confirmed" };
-  });
-  if (resume === null)
-    return { hold: "Resume upload failed", manualReview: true };
-  return [employment, education, resume].find((result) => result?.hold);
+    },
+    canProceed,
+  );
 }
 async function smartrecruitersFillContact(profile) {
   const person = profileFields(profile);

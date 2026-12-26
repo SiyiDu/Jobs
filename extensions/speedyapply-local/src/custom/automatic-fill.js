@@ -152,15 +152,22 @@ function advance(options) {
       (value) => reportRunStop(record, value),
     ),
   };
-  // metadata may carry why the step stopped (reason or detail).
+  // The panel is a snapshot of this pass. Only section keys and counts leave
+  // the page. A later pass always reads the form again.
+  const sections = new Map();
   const setMessage = (message, metadata = undefined) => {
     if (
       record.current() ||
       (message === "profile-unavailable" && canReportProfileFailure(record))
     ) {
       record.phase = message;
-      record.phaseMetadata = metadata;
-      return (owner ? owner.publish : options.setMessage)?.(message, metadata);
+      record.phaseMetadata = sections.size
+        ? { ...metadata, sections: [...sections.values()] }
+        : metadata;
+      return (owner ? owner.publish : options.setMessage)?.(
+        message,
+        record.phaseMetadata,
+      );
     }
   };
   owner?.begin(record);
@@ -178,6 +185,8 @@ function advance(options) {
     .then(() =>
       run({
         ...options,
+        // A detached review/control record has no verified adapter to resume.
+        recover: options.recover || record.readOnly,
         resume: record.resume,
         root,
         flow,
@@ -185,6 +194,12 @@ function advance(options) {
         allowsNavigation: owner?.allowsNavigation,
         canProceed: record.current,
         setMessage,
+        onSection(name, state, count) {
+          if (state === "skipped") return sections.delete(name);
+          sections.set(name, { ...sections.get(name), name, state, ...count });
+          // The next section or the final page status carries completed steps.
+          if (state === "running") setMessage("in-progress", { reason: name });
+        },
         navigation: () => record.navigation || options.resolveNavigation?.(),
         onReviewCheck: (check) => {
           record.hasIncompleteReview = check;
@@ -224,12 +239,25 @@ async function run({
   resolveAnswers,
   autoConfirm = true,
   fill,
-  repairOnResume,
   recover = false,
   resume = false,
+  onSection = undefined,
   onReviewCheck = (_check) => {},
   ...stepOptions
 }) {
+  const attempted =
+    resume && !recover && root.getAttribute?.("data-jobs-navigation");
+  if (
+    attempted === "submit" ||
+    (attempted === "next" &&
+      (stepOptions.action === "next" ||
+        (stepOptions.action === "fill" && stepOptions.resolveNavigation)))
+  ) {
+    flow.block();
+    if (attempted === "submit") setMessage("submission-unconfirmed");
+    else setMessage("plugin-error", { reason: "next_unanswered" });
+    return false;
+  }
   const reader = createAttemptReader(root, controller.signal);
   const book = JobsFormPipeline.ledger(root);
   const canFill = automaticFillPolicy(root, reader, book);
@@ -291,6 +319,8 @@ async function run({
         {
           root,
           ledger: book,
+          resume,
+          onSection,
           canProceed: current,
           canFill,
           planRules: fields.planRules,
@@ -326,9 +356,9 @@ async function run({
       };
       navigation.hold(hold);
       note("auto_fill_held", null, hold.reason);
-      // A live parser can still replace contact/history values. Wait for
-      // attachment confirmation before either adapter or supplemental writes.
-      if (filled.waitForAttachment || filled.stopForHistory) {
+      // An unfinished section can still change the form. A generic scan
+      // can't decide whether its editor or parser actually finished.
+      if (filled.waitForAttachment || filled.stopForSection) {
         flow.block();
         setMessage(hold.phase, hold.cause);
         return false;
@@ -540,15 +570,16 @@ async function run({
     flow.move("filling");
     touchPage();
     setMessage("in-progress");
-    const fillStep = resume ? repairOnResume : fill;
-    if (fillStep && !recover) {
+    // Reconcile the actual sections before considering the form ready.
+    // A scan alone cannot see missing rows or an unfinished attachment.
+    if (fill && !recover) {
       await fields.waitForLoad();
       note(
         "auto_adapter_fill_started",
         null,
         root.getAttribute("data-automation-id") || root.tagName,
       );
-      if (!(await runAdapter(fillStep))) return false;
+      if (!(await runAdapter(fill))) return false;
       note("auto_adapter_fill_finished", null);
       await binding();
     }

@@ -88,6 +88,7 @@ export function observeFill(options, { owners, note, needsReview }) {
     },
     begin(record) {
       record.resume = resume;
+      record.readOnly = resume && !options.getProfile;
       resume = false;
       ownedRun = lastRun = record;
       stopWatching();

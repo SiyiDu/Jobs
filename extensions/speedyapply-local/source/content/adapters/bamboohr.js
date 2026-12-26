@@ -31,8 +31,7 @@ function bamboohrMenu(name) {
 }
 async function bamboohrFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
+
   const address = profile.addressData;
   const geo = addressFields(address);
   // The state is a menu for countries with regions, otherwise a text box;
@@ -40,51 +39,51 @@ async function bamboohrFillApplication(profile, canProceed = () => true) {
   const stateMenu = () => jobsFindXPath(bamboohrMenu("state.value"));
   const stateText = () =>
     !stateMenu() && document.querySelector(`input[name='state.value']`);
-  await section(`contact`, () =>
-    JobsFormPipeline.bind([
-      person.firstName(`#firstName`),
-      person.lastName(`#lastName`),
-      person.email(`#email`),
-      person.phone(`#phone`),
-      geo.country(bamboohrMenu("countryId.value"), {
-        after: () =>
-          JobsFormPipeline.settled(
-            document.querySelector(
-              JobsPlatformConfig.structure.bamboohr.root,
-            ) || document.body,
-            { canProceed },
-          ),
-      }),
-      geo.state(stateMenu),
-      geo.stateText(stateText),
-      {
-        name: "street",
-        find: `[name='streetAddress.value']`,
-        answer: jobsFormatStreetAddress(address),
-      },
-      geo.city(`[name='city.value']`),
-      geo.postalCode(`[name='zip.value']`),
-      person.website(`#websiteUrl`),
-      person.linkedin(`#linkedinUrl`),
-      {
-        name: "school",
-        find: `#educationInstitutionName`,
-        answer: profile.educationData[0]?.school,
-      },
-    ]),
-  );
-  await section(
-    `resume`,
-    () =>
-      profile.resumeData?.resumeBase64 &&
-      jobsUploadResume(
-        profile.resumeData,
-        `//input[@name='resumeFileId']/preceding-sibling::div[1]//input[@type='file']`,
-        true,
-      ),
-  );
-  await section(`disclosures`, () =>
-    bamboohrFillDisclosures(profile.employmentData),
+
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`#firstName`),
+          person.lastName(`#lastName`),
+          person.email(`#email`),
+          person.phone(`#phone`),
+          geo.country(bamboohrMenu("countryId.value"), {
+            after: () =>
+              JobsFormPipeline.settled(
+                document.querySelector(
+                  JobsPlatformConfig.structure.bamboohr.root,
+                ) || document.body,
+                { canProceed },
+              ),
+          }),
+          geo.state(stateMenu),
+          geo.stateText(stateText),
+          {
+            name: "street",
+            find: `[name='streetAddress.value']`,
+            answer: jobsFormatStreetAddress(address),
+          },
+          geo.city(`[name='city.value']`),
+          geo.postalCode(`[name='zip.value']`),
+          person.website(`#websiteUrl`),
+          person.linkedin(`#linkedinUrl`),
+          {
+            name: "school",
+            find: `#educationInstitutionName`,
+            answer: profile.educationData[0]?.school,
+          },
+        ]),
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        jobsUploadResume(
+          profile.resumeData,
+          `//input[@name='resumeFileId']/preceding-sibling::div[1]//input[@type='file']`,
+          true,
+        ),
+      disclosures: () => bamboohrFillDisclosures(profile.employmentData),
+    },
+    canProceed,
   );
 }
 function bamboohrReadApplication() {

@@ -67,16 +67,21 @@ export async function fillHistoryEditors({
   const wait = (read) =>
     JobsDOMWait.until(() => !live() || read(), { root, timeout: 5000 });
   const state = (entry) => historySummaryState(name, entries, entry, cards());
+  let verified = 0;
   for (const entry of entries || []) {
     if (!live()) return pending;
+    JobsFormPipeline.progress?.(verified, entries.length);
     if (editor())
       return { ...pending, hold: name + " entry is still being edited" };
     const before = state(entry);
-    if (before === "saved") continue;
+    if (before === "saved") {
+      verified++;
+      continue;
+    }
     if (before === "review" || (before === "unkeyed" && cards().length))
       return { ...pending, hold: "Review existing history rows" };
     const button = add();
-    if (!button && !cards().length) return;
+    if (!button && !cards().length) return verified ? pending : false;
     if (!JobsPageActions.click(button)) return pending;
     const open = await wait(editor);
     if (!open || !live() || editor() !== open) return pending;
@@ -100,5 +105,7 @@ export async function fillHistoryEditors({
     if (!(await wait(saved)) || !live()) return pending;
     if (afterSave) await afterSave();
     if (!live() || !saved()) return pending;
+    verified++;
   }
+  if (verified) JobsFormPipeline.progress?.(verified, entries.length);
 }

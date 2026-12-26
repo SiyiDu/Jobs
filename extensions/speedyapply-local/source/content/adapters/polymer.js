@@ -15,24 +15,31 @@ function polymerRunApplication(options) {
     fill: polymerFillApplication,
   });
 }
-async function polymerFillApplication(profile) {
+async function polymerFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
   const address = profile.addressData;
-  await JobsFormPipeline.bind([
-    person.fullName(`#inputName`),
-    person.email(`#inputEmailaddress`),
-    person.phone(`#inputPhonenumber`),
+  return JobsFormPipeline.sections(
     {
-      name: "location",
-      find: `#inputLocation`,
-      answer: `${address.city}${address.state ? `, ${address.state}` : ``}, ${address.country}`,
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.fullName(`#inputName`),
+          person.email(`#inputEmailaddress`),
+          person.phone(`#inputPhonenumber`),
+          {
+            name: "location",
+            find: `#inputLocation`,
+            answer: `${address.city}${address.state ? `, ${address.state}` : ``}, ${address.country}`,
+          },
+          person.linkedin(`#inputLinkedInprofile`),
+          person.github(`#inputGitHubprofile`),
+          person.twitter(`#inputTwitterprofile`),
+        ]),
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        jobsUploadResume(profile.resumeData, `#file`),
     },
-    person.linkedin(`#inputLinkedInprofile`),
-    person.github(`#inputGitHubprofile`),
-    person.twitter(`#inputTwitterprofile`),
-  ]);
-  profile.resumeData?.resumeBase64 &&
-    jobsUploadResume(profile.resumeData, `#file`);
+    canProceed,
+  );
 }
 async function polymerTrackApplication(record = true) {
   const jobTitle = document.querySelector(`.title`)?.textContent || ``,

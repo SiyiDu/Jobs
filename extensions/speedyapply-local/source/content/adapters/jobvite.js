@@ -1,3 +1,4 @@
+import { confirmResume } from "../../../src/custom/upload-completion.js";
 import {
   addressFields,
   profileFields,
@@ -7,13 +8,12 @@ import {
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runFormStep } from "../shared/step-watcher.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsFindAllXPath,
   jobsFindXPath,
-  jobsFormNavigation,
   jobsUploadResume,
   jobsWaitForCssNodes,
   jobsWaitForXPathNodes,
@@ -22,30 +22,20 @@ import { jobsFormatToday } from "../shared/profile-format.js";
 // Each Jobvite step runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI
 // for remaining required answers, review and navigation.
-async function jobviteRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
+async function jobviteRunApplication(options) {
+  const { autofillSettings, ctx: context } = options;
   const step = (found, fill) =>
     found.then(async ([node]) => {
-      const profile = await getProfile();
       await jobsMountManualAnswerControls(context, [
         [
           `//form[contains(@name, 'applyForm')]//textarea`,
           `../preceding-sibling::label`,
         ],
       ]);
-      const root =
-        node.closest(JobsPlatformConfig.structure.jobvite.root) || node;
-      await JobsFormPipeline.settled(root);
-      await JobsAutomatic.advance({
-        root,
-        profile,
-        setMessage,
-        ...jobsFormNavigation("jobvite", root, autofillSettings),
-        fill: (current) => fill(profile, current),
+      return runFormStep("jobvite", options, fill, {
+        visible: () => node.isConnected,
+        findRoot: () =>
+          node.closest(JobsPlatformConfig.structure.jobvite.root) || node,
       });
     });
   step(
@@ -72,46 +62,66 @@ async function jobviteSelectConsentCountry(profile) {
     addressFields(profile.addressData).country(`#jv-country-select`),
   ]);
 }
-async function jobviteFillPersonalInformation(profile) {
+async function jobviteFillPersonalInformation(
+  profile,
+  canProceed = () => true,
+) {
   const person = profileFields(profile);
-  if (profile.resumeData?.resumeBase64) {
-    jobsUploadResume(profile.resumeData, `(//input[@type='file'])[1]`, true);
-    // The resume parser prefills the form; its spinner hides when it is done.
-    await JobsDOMWait.until(
-      () =>
-        jobsFindXPath(
-          `//span[@class='jv-spinner ng-hide' and @ng-show='resumeLoading']`,
-        ),
-      { timeout: 30000 },
-    );
-  }
-  const name = profile.nameData,
-    geo = addressFields(profile.addressData);
-  const input = (caption) =>
-    `//label[contains(text(),'${caption}')]/following-sibling::div/input`;
-  await JobsFormPipeline.bind([
-    person.firstName(`input[autocomplete='given-name']`),
-    person.lastName(`input[autocomplete='family-name']`),
+  const picker = /** @type {HTMLInputElement|null} */ (
+    document.querySelector('input[type="file"]')
+  );
+  return JobsFormPipeline.sections(
     {
-      name: "preferred-name",
-      find: input(`Preferred`),
-      answer: name.preferredName && name.firstName,
+      resume:
+        profile.resumeData?.resumeBase64 &&
+        picker &&
+        (() =>
+          confirmResume(
+            picker,
+            () =>
+              picker.files?.length === 1 &&
+              picker.files[0].name === profile.resumeData.fileName &&
+              !!document.querySelector('span.ng-hide[ng-show="resumeLoading"]'),
+            canProceed,
+            {
+              pending: !!document.querySelector(
+                'span[ng-show="resumeLoading"]:not(.ng-hide)',
+              ),
+              start: () => jobsUploadResume(profile.resumeData, () => picker),
+            },
+          )),
+      personal: () => {
+        const name = profile.nameData,
+          geo = addressFields(profile.addressData);
+        const input = (caption) =>
+          `//label[contains(text(),'${caption}')]/following-sibling::div/input`;
+        return JobsFormPipeline.bind([
+          person.firstName(`input[autocomplete='given-name']`),
+          person.lastName(`input[autocomplete='family-name']`),
+          {
+            name: "preferred-name",
+            find: input(`Preferred`),
+            answer: name.preferredName && name.firstName,
+          },
+          person.email(`input[autocomplete='email']`),
+          geo.street(
+            `//label[contains(text(),'Address') and not(contains(text(),'Email'))]/following-sibling::div/input`,
+          ),
+          geo.city(input(`City`)),
+          geo.state(
+            `//label[contains(text(),'State')]/following-sibling::div//select`,
+          ),
+          geo.country(
+            `//label[contains(text(),'Country')]/following-sibling::div//select`,
+          ),
+          geo.postalCode(`input[autocomplete='postal-code']`),
+          person.phone(`input[autocomplete='tel']`),
+          person.linkedin(input(`LinkedIn`)),
+        ]);
+      },
     },
-    person.email(`input[autocomplete='email']`),
-    geo.street(
-      `//label[contains(text(),'Address') and not(contains(text(),'Email'))]/following-sibling::div/input`,
-    ),
-    geo.city(input(`City`)),
-    geo.state(
-      `//label[contains(text(),'State')]/following-sibling::div//select`,
-    ),
-    geo.country(
-      `//label[contains(text(),'Country')]/following-sibling::div//select`,
-    ),
-    geo.postalCode(`input[autocomplete='postal-code']`),
-    person.phone(`input[autocomplete='tel']`),
-    person.linkedin(input(`LinkedIn`)),
-  ]);
+    canProceed,
+  );
 }
 // Each signature on the step takes today's date and the full name.
 async function jobviteFillDisclosures(profile) {

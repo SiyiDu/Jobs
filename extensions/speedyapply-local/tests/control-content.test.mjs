@@ -73,7 +73,7 @@ function harness(
     assert(!reply.error, reply.error);
     return reply.data;
   };
-  const activate = async (ats = "ashby", callback) => {
+  const activate = async (ats = "ashby", callback, jobsRecovery = false) => {
     const script = async (options) => {
       if (callback) return callback(options);
       await options.getProfile();
@@ -82,6 +82,7 @@ function harness(
     };
     return w.JobsPageSession.run(script, {
       jobsAdapterId: ats,
+      jobsRecovery,
       getProfile: async () => ({ profileName: "Newgrad" }),
       setMessage: (value) => messages.push(value),
       autofillSettings: {
@@ -129,6 +130,25 @@ const ashby = (body) =>
 const textbox = '<label>Project summary<input required name="summary"></label>';
 const submit =
   '<button type="button" class="ashby-application-form-submit-button">Submit application</button>';
+
+test("resuming a bound form requires the same Profile revision", async (t) => {
+  const h = harness(ashby(textbox + submit));
+  t.after(h.close);
+  const send = h.w.chrome.runtime.sendMessage;
+  let revision = "one";
+  h.w.chrome.runtime.sendMessage = async (message) => {
+    const reply = await send(message);
+    if (message.type === "jobs:tab-profile") reply.data.revision = revision;
+    return reply;
+  };
+  await h.activate();
+  h.invalidate();
+  await h.activate("ashby", undefined, true);
+  h.invalidate();
+  revision = "two";
+  await assert.rejects(h.activate("ashby", undefined, true), /Profile/);
+  assert.equal(h.messages.at(-1), "profile-unavailable");
+});
 
 test("registration terms status publishes the remaining required fields to the panel", async (t) => {
   const h = harness(

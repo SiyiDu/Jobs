@@ -210,200 +210,220 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
         };
     }
   }
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
+
   const { contactData } = profile;
   const geo = addressFields(profile.addressData || {}),
     find = locate(root);
-  await section("contact", () =>
-    JobsFormPipeline.bind(
-      [
-        professionalSite(profile, root),
-        binding(
-          root,
-          "mobile-phone",
-          "Mobile phone number",
-          contactData?.phoneDeviceType?.toLowerCase() === "mobile"
-            ? contactData.phoneNumber
-            : null,
-        ),
-        binding(
-          root,
-          "home-phone",
-          "Home phone number",
-          contactData?.phoneDeviceType?.toLowerCase() === "home"
-            ? contactData.phoneNumber
-            : null,
-        ),
-        geo.country(find(["Home country", "Country / Region of residence"]), {
-          name: "home-country",
-          after: () => JobsFormPipeline.settled(root, { canProceed }),
-        }),
-        geo.state(find(["Home state/province", "State / Province / County"]), {
-          name: "home-region",
-        }),
-        geo.city(find("Home city"), { name: "home-city" }),
-        geo.postalCode(find("Home zip code/postal code"), {
-          name: "home-postal-code",
-        }),
-      ],
-      { canProceed },
-    ),
-  );
-  const employment = await section("employment", () =>
-    avatureFillRecords(
-      root,
-      profile.jobData || [],
-      [employer, positionTitle],
-      { company: employer, jobTitle: positionTitle },
-      (entry, row) => {
-        const job = historyFields(entry),
-          find = locate(row);
-        const field = (name, labels, answer) =>
-          binding(row, name, labels, answer);
-        return [
-          job.company(find(employer)),
-          job.title(find(positionTitle)),
-          {
-            ...field(
-              "current",
-              currentPosition,
-              typeof entry.currentlyWorkHere === "boolean"
-                ? {
-                    ...JobsProfileAnswers.knownSpec(
-                      "Is current position?",
-                      entry.currentlyWorkHere ? "Yes" : "No",
-                    ),
-                    replaceDefault: () => true,
-                  }
+
+  const today = jobsFormatToday("yyyy-MM-dd");
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind(
+          [
+            professionalSite(profile, root),
+            binding(
+              root,
+              "mobile-phone",
+              "Mobile phone number",
+              contactData?.phoneDeviceType?.toLowerCase() === "mobile"
+                ? contactData.phoneNumber
                 : null,
             ),
-            after: () => JobsFormPipeline.settled(row, { canProceed }),
-          },
-          field(
-            "start",
-            "Start date",
-            jobsFormatHistoryDate(entry.startDate, "yyyy-MM"),
-          ),
-          field(
-            "end",
-            "End date",
-            entry.currentlyWorkHere
-              ? undefined
-              : jobsFormatHistoryDate(entry.endDate, "yyyy-MM"),
-          ),
-          job.description(find(["Responsibilities", "Description"]), {
-            name: "responsibilities",
-          }),
-          job.location(find("Location")),
-        ];
-      },
-      canProceed,
-    ),
-  );
-  const today = jobsFormatToday("yyyy-MM-dd");
-  const studies = await section("education-history", () =>
-    avatureFillRecords(
-      root,
-      (profile.educationData || []).filter((entry) => entry.school),
-      ["School", "Degree", "Major", currentStudy],
-      { school: "School", fieldOfStudy: "Major" },
-      (entry, row) => {
-        const { attending, attendanceEnd } = educationHistory(entry, today);
-        const education = historyFields(entry),
-          find = locate(row);
-        return [
-          education.school(find("School")),
-          education.degree(find("Degree")),
-          education.major(find("Major"), { name: "field-of-study" }),
-          education.location(find("Location")),
-          education.description(find("Description")),
-          {
-            ...binding(
-              row,
-              "current",
-              currentStudy,
-              choice(currentStudy, attending),
+            binding(
+              root,
+              "home-phone",
+              "Home phone number",
+              contactData?.phoneDeviceType?.toLowerCase() === "home"
+                ? contactData.phoneNumber
+                : null,
             ),
-            after: () => JobsFormPipeline.settled(row, { canProceed }),
-          },
-          binding(
-            row,
-            "start",
-            "Start date",
-            jobsFormatHistoryDate(entry.startDate),
-          ),
-          binding(row, "end", "End date", jobsFormatHistoryDate(attendanceEnd)),
-        ];
-      },
-      canProceed,
-    ),
-  );
-  const enrollment = await section("education-enrollment", () =>
-    avatureFillRecords(
-      root,
-      (profile.educationData || []).filter((entry) => entry.school),
-      ["Degree", school, graduated, pursuing],
-      { school },
-      (entry, row) => {
-        const { attending, graduated: completed } = educationHistory(
-          entry,
-          today,
-        );
-        const education = historyFields(entry),
-          find = locate(row);
-        return [
-          education.degreeOption(find("Degree"), {
-            after: () => JobsFormPipeline.settled(row, { canProceed }),
-          }),
-          binding(row, "graduated", graduated, choice(graduated, completed)),
-          {
-            ...binding(row, "pursuing", pursuing, choice(pursuing, attending)),
-            after: () => JobsFormPipeline.settled(row, { canProceed }),
-          },
-          education.schoolOption(find(school)),
-          education.major(find(major), { name: "field-of-study" }),
-        ];
-      },
-      canProceed,
-    ),
-  );
-  const education = await section("education", () =>
-    avatureFillRecords(
-      root,
-      // A Year Received record asks for awarded qualifications, not an expected date.
-      (profile.educationData || []).filter(
-        (entry) => educationHistory(entry, today).graduated === true,
-      ),
-      ["Type of degree", "University", "Year Received"],
-      { school: "University", fieldOfStudy: "Field of Study" },
-      (entry, row) => {
-        const recordFields = historyFields(entry);
-        return [
-          {
-            name: "degree",
-            find: () => avatureField(row, "Type of degree"),
-            answer: JobsProfileAnswers.degreeSpec(entry.degree),
-          },
-          recordFields.major(() => avatureField(row, "Field of Study"), {
-            name: "field-of-study",
-          }),
-          recordFields.school(() => avatureField(row, "University")),
-          {
-            name: "year",
-            find: () => avatureField(row, "Year Received"),
-            answer: jobsFormatHistoryDate(entry.graduationDate, "yyyy"),
-          },
-        ];
-      },
-      canProceed,
-      !!profile.educationData?.length &&
-        profile.educationData.every(
-          (entry) => educationHistory(entry, today).graduated === false,
+            geo.country(
+              find(["Home country", "Country / Region of residence"]),
+              {
+                name: "home-country",
+                after: () => JobsFormPipeline.settled(root, { canProceed }),
+              },
+            ),
+            geo.state(
+              find(["Home state/province", "State / Province / County"]),
+              {
+                name: "home-region",
+              },
+            ),
+            geo.city(find("Home city"), { name: "home-city" }),
+            geo.postalCode(find("Home zip code/postal code"), {
+              name: "home-postal-code",
+            }),
+          ],
+          { canProceed },
         ),
-    ),
+      employment: () =>
+        avatureFillRecords(
+          root,
+          profile.jobData || [],
+          [employer, positionTitle],
+          { company: employer, jobTitle: positionTitle },
+          (entry, row) => {
+            const job = historyFields(entry),
+              find = locate(row);
+            const field = (name, labels, answer) =>
+              binding(row, name, labels, answer);
+            return [
+              job.company(find(employer)),
+              job.title(find(positionTitle)),
+              {
+                ...field(
+                  "current",
+                  currentPosition,
+                  typeof entry.currentlyWorkHere === "boolean"
+                    ? {
+                        ...JobsProfileAnswers.knownSpec(
+                          "Is current position?",
+                          entry.currentlyWorkHere ? "Yes" : "No",
+                        ),
+                        replaceDefault: () => true,
+                      }
+                    : null,
+                ),
+                after: () => JobsFormPipeline.settled(row, { canProceed }),
+              },
+              field(
+                "start",
+                "Start date",
+                jobsFormatHistoryDate(entry.startDate, "yyyy-MM"),
+              ),
+              field(
+                "end",
+                "End date",
+                entry.currentlyWorkHere
+                  ? undefined
+                  : jobsFormatHistoryDate(entry.endDate, "yyyy-MM"),
+              ),
+              job.description(find(["Responsibilities", "Description"]), {
+                name: "responsibilities",
+              }),
+              job.location(find("Location")),
+            ];
+          },
+          canProceed,
+        ),
+      "education-history": () =>
+        avatureFillRecords(
+          root,
+          (profile.educationData || []).filter((entry) => entry.school),
+          ["School", "Degree", "Major", currentStudy],
+          { school: "School", fieldOfStudy: "Major" },
+          (entry, row) => {
+            const { attending, attendanceEnd } = educationHistory(entry, today);
+            const education = historyFields(entry),
+              find = locate(row);
+            return [
+              education.school(find("School")),
+              education.degree(find("Degree")),
+              education.major(find("Major"), { name: "field-of-study" }),
+              education.location(find("Location")),
+              education.description(find("Description")),
+              {
+                ...binding(
+                  row,
+                  "current",
+                  currentStudy,
+                  choice(currentStudy, attending),
+                ),
+                after: () => JobsFormPipeline.settled(row, { canProceed }),
+              },
+              binding(
+                row,
+                "start",
+                "Start date",
+                jobsFormatHistoryDate(entry.startDate),
+              ),
+              binding(
+                row,
+                "end",
+                "End date",
+                jobsFormatHistoryDate(attendanceEnd),
+              ),
+            ];
+          },
+          canProceed,
+        ),
+      "education-enrollment": () =>
+        avatureFillRecords(
+          root,
+          (profile.educationData || []).filter((entry) => entry.school),
+          ["Degree", school, graduated, pursuing],
+          { school },
+          (entry, row) => {
+            const { attending, graduated: completed } = educationHistory(
+              entry,
+              today,
+            );
+            const education = historyFields(entry),
+              find = locate(row);
+            return [
+              education.degreeOption(find("Degree"), {
+                after: () => JobsFormPipeline.settled(row, { canProceed }),
+              }),
+              binding(
+                row,
+                "graduated",
+                graduated,
+                choice(graduated, completed),
+              ),
+              {
+                ...binding(
+                  row,
+                  "pursuing",
+                  pursuing,
+                  choice(pursuing, attending),
+                ),
+                after: () => JobsFormPipeline.settled(row, { canProceed }),
+              },
+              education.schoolOption(find(school)),
+              education.major(find(major), { name: "field-of-study" }),
+            ];
+          },
+          canProceed,
+        ),
+      education: () =>
+        avatureFillRecords(
+          root,
+          // A Year Received record asks for awarded qualifications, not an expected date.
+          (profile.educationData || []).filter(
+            (entry) => educationHistory(entry, today).graduated === true,
+          ),
+          ["Type of degree", "University", "Year Received"],
+          { school: "University", fieldOfStudy: "Field of Study" },
+          (entry, row) => {
+            const recordFields = historyFields(entry);
+            return [
+              {
+                name: "degree",
+                find: () => avatureField(row, "Type of degree"),
+                answer: JobsProfileAnswers.degreeSpec(entry.degree),
+              },
+              recordFields.major(() => avatureField(row, "Field of Study"), {
+                name: "field-of-study",
+              }),
+              recordFields.school(() => avatureField(row, "University")),
+              {
+                name: "year",
+                find: () => avatureField(row, "Year Received"),
+                answer: jobsFormatHistoryDate(entry.graduationDate, "yyyy"),
+              },
+            ];
+          },
+          canProceed,
+          !!profile.educationData?.length &&
+            profile.educationData.every(
+              (entry) => educationHistory(entry, today).graduated === false,
+            ),
+        ),
+    },
+    canProceed,
   );
-  return employment || studies || enrollment || education;
 }
 // ApplicationMethods offers both existing-account login and a self-complete
 // link. Leave provider choice, account memory and one-shot claims to the shared flow.
@@ -473,15 +493,27 @@ function registrationInputs(passwords) {
   return (
     (passwords.length === 1 && passwords[0].autocomplete === "new-password") ||
     (passwords.length === 2 &&
-      passwords.every((node) => !node.matches('[autocomplete="current-password" i]')))
+      passwords.every(
+        (node) => !node.matches('[autocomplete="current-password" i]'),
+      ))
   );
 }
 
-function fillRegistrationPasswords(root, reader, passwords, account, canProceed) {
+function fillRegistrationPasswords(
+  root,
+  reader,
+  passwords,
+  account,
+  canProceed,
+) {
   const emails = [...root.querySelectorAll('input[type="email"]')].filter(
     reader.visible,
   );
-  if (emails.length !== 1 || !registrationInputs(passwords) || !account.accountPassword)
+  if (
+    emails.length !== 1 ||
+    !registrationInputs(passwords) ||
+    !account.accountPassword
+  )
     return;
   const [email] = emails;
   const fields = accountFields(account);
@@ -568,7 +600,9 @@ async function avatureRunApplication({
       : jobsFormNavigation(
           "avature",
           root,
-          registrationPage ? manualSubmitSettings(autofillSettings) : autofillSettings,
+          registrationPage
+            ? manualSubmitSettings(autofillSettings)
+            : autofillSettings,
         )),
     fill: async (canProceed) => {
       if (registering && combinedRegistration)

@@ -153,7 +153,7 @@ export const JobsAshbySavedControls = {
     };
   },
   verify,
-  async upload(node, run) {
+  async upload(node, run, file = undefined) {
     const hold = {
       hold: "Attachment save not confirmed",
       phase: "resume-save-unconfirmed",
@@ -162,9 +162,10 @@ export const JobsAshbySavedControls = {
     if (!node.closest("[data-field-path]")) return hold;
     if (
       await transaction(node, async () => {
+        if (file && node.files?.[0] === file) return verify(node);
         if (!(await verify(node, { phase: "upload-start" }))) return false;
         if (!JobsPageActions.allowed()) return false;
-        run();
+        if (run() === null) return false;
         return verify(node);
       })
     )

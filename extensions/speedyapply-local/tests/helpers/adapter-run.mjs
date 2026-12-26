@@ -105,6 +105,7 @@ export async function adapterPage(
     recordedChoices,
     operator = "person",
     waitCap = 400,
+    boundProfile = profile,
   } = {},
 ) {
   const source = await adapterSource(site, modules);
@@ -125,7 +126,7 @@ export async function adapterPage(
     traces = [],
     requests = [],
     phases = [];
-  let active = profile;
+  let active = boundProfile;
   w.chrome = {
     runtime: {
       id: "test",
@@ -197,7 +198,7 @@ export async function adapterPage(
     run,
     {
       root = doc.querySelector("form") || doc.body,
-      current = profile,
+      current = boundProfile,
       action = "fill",
       selector,
     } = {},

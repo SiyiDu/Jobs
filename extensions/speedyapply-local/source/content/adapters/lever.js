@@ -73,27 +73,25 @@ async function leverFillApplication(
   captureResumePrefill = (upload) => upload(),
   root = document,
 ) {
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  const upload = await section(
-    `resume`,
-    () =>
-      profile.resumeData?.resumeBase64 &&
-      captureResumePrefill(() =>
-        jobsUploadResume(
-          profile.resumeData,
-          `#resume-upload-input`,
-          false,
-          root,
+  return JobsFormPipeline.sections(
+    {
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        captureResumePrefill(() =>
+          jobsUploadResume(
+            profile.resumeData,
+            `#resume-upload-input`,
+            false,
+            root,
+          ),
         ),
-      ),
+      contact: () => leverFillContact(profile),
+      disclosures: () =>
+        leverFillStandardDisclosures(profile, canProceed, root),
+      additional: () => leverFillAdditionalDisclosures(profile),
+    },
+    canProceed,
   );
-  if (upload?.hold) return upload;
-  await section(`contact`, () => leverFillContact(profile));
-  await section(`disclosures`, () =>
-    leverFillStandardDisclosures(profile, canProceed, root),
-  );
-  await section(`additional`, () => leverFillAdditionalDisclosures(profile));
 }
 async function leverFillContact(profile) {
   const person = profileFields(profile);

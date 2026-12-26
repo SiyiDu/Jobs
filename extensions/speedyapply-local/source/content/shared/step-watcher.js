@@ -1,5 +1,56 @@
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
+import { pageFacts } from "../../../src/custom/page-state.js";
+import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
+import { jobsFormNavigation } from "./dom-controls.js";
+
+// Wizard adapters supply their step and selector. A late Profile response
+// must not start the old step on a different form.
+export async function runFormStep(
+  platform,
+  { getProfile, setMessage, autofillSettings, ctx },
+  fill,
+  {
+    expected = undefined,
+    review = false,
+    findRoot = pageFacts.root,
+    visible = /** @type {() => unknown} */ (() => true),
+  } = {},
+) {
+  const url = location.href;
+  const current = () => !ctx?.isInvalid && url === location.href;
+  try {
+    const marker = visible();
+    if (!current() || !marker) return;
+    const root = findRoot();
+    const sameStep = () =>
+      current() && visible() === marker && (!root || root.isConnected);
+    const profile = await getProfile();
+    if (!sameStep()) return;
+    await JobsFormPipeline.settled(root || document.body, {
+      canProceed: sameStep,
+    });
+    const form = findRoot();
+    if (!sameStep() || (root && root !== form)) return;
+    // A picker can disappear during upload. The runner now owns the form.
+    const navigation =
+      expected === null
+        ? { action: "fill", stopBefore: undefined }
+        : jobsFormNavigation(platform, form, autofillSettings, expected);
+    return await JobsAutomatic.advance({
+      root: form,
+      profile,
+      setMessage,
+      review: review && navigation.stopBefore === "submit",
+      canProceed: current,
+      ...navigation,
+      fill: fill && ((go) => fill(profile, go)),
+    });
+  } catch (error) {
+    if (current()) reportFailure(setMessage, error);
+  }
+}
 
 // A step is a live form instance, not a selector that resolves once. Back/Next
 // can mount another instance of the same form without reloading the document.

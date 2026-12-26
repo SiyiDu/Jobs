@@ -319,6 +319,9 @@ export function createFillNavigation(
     note("auto_navigation_attempt", null, action);
     onNavigate(action);
     setMessage(action === "submit" ? "submitting" : "awaiting-transition");
+    // A replacement extension context loses the in-memory click latch. A
+    // marker on this step can only veto a repeat, never confirm a receipt.
+    root.setAttribute?.("data-jobs-navigation", action);
     if (
       !(JobsSubmissionGuard
         ? JobsSubmissionGuard.clickNavigate(
@@ -327,8 +330,10 @@ export function createFillNavigation(
             submitCommandEpoch,
           )
         : JobsPageActions.click(buttons[0]))
-    )
+    ) {
+      root.removeAttribute?.("data-jobs-navigation");
       throw Error("Navigation cancelled before click");
+    }
     return true; // Attempt only. The original ATS success observer owns receipts.
   }
 

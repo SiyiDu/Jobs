@@ -27,16 +27,23 @@ async function gustoRunApplication(options) {
   autofillSettings.saveApplications &&
     jobsWatchConfirmation("gusto", gustoReadApplication);
 }
-async function gustoFillApplication(profile) {
+async function gustoFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
-  await JobsFormPipeline.bind([
-    person.firstName(`#job_applicant_first_name`),
-    person.lastName(`#job_applicant_last_name`),
-    person.email(`#job_applicant_email`),
-    person.phone(`#job_applicant_phone`),
-  ]);
-  profile.resumeData?.resumeBase64 &&
-    jobsUploadResume(profile.resumeData, `#job_applicant_resume`);
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`#job_applicant_first_name`),
+          person.lastName(`#job_applicant_last_name`),
+          person.email(`#job_applicant_email`),
+          person.phone(`#job_applicant_phone`),
+        ]),
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        jobsUploadResume(profile.resumeData, `#job_applicant_resume`),
+    },
+    canProceed,
+  );
 }
 function gustoReadApplication() {
   const posting = /** @type {HTMLAnchorElement} */ (

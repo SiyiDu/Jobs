@@ -1,3 +1,4 @@
+import { confirmResume } from "../../../src/custom/upload-completion.js";
 import { accountCredentials, accountFields } from "../shared/account-fields.js";
 import {
   profileFields,
@@ -10,6 +11,7 @@ import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
+import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { controlVisibility } from "../../../src/custom/control-visibility.js";
@@ -29,7 +31,6 @@ import {
   jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitAndClick,
   jobsWaitForXPathNodes,
   jobsWaitForXPathRemoval,
   jobsWatchCssPresence,
@@ -238,6 +239,25 @@ function watchCandidateAuthentication(context, account, settings, report) {
 // Each Eightfold form runs as one page pipeline: the resume first, declared
 // Profile facts, then the rules (the questions, disclosures and source), AI
 // for remaining required answers, review and navigation.
+function eightfoldAttachment(form, file, canProceed) {
+  const input = form.querySelector(
+    'span[class*="upload-resume-dropzone"] input[type="file"]',
+  );
+  if (!input || !file?.resumeBase64) return;
+  const widget =
+    input.closest(".upload-resume-focus-target") || input.parentElement;
+  const progress = () =>
+    widget.querySelector('[class*="upload-module_upload-list-item-progress"]');
+  const attached = () =>
+    widget.querySelector('[class*="upload-module_upload-list-item-name__"]');
+  return confirmResume(input, () => !progress() && attached(), canProceed, {
+    root: widget,
+    timeout: 60000,
+    pending: !!progress(),
+    start: () => jobsUploadResume(file, () => input),
+  });
+}
+
 async function eightfoldRunApplication({
   setMessage,
   getProfile,
@@ -252,35 +272,59 @@ async function eightfoldRunApplication({
     setMessage,
   );
   const dropzone = `//div[contains(@class,'upload-resume-modal')]//div[@data-test-id='upload-resume-component-dropzone']`;
-  jobsWaitForXPathNodes(dropzone).then(async () => {
+  jobsWaitForXPathNodes(dropzone).then(async ([zone]) => {
     const profile = await getProfile();
-    if (!profile.resumeData?.resumeBase64) return;
-    jobsUploadResume(
-      profile.resumeData,
-      `//div[@data-test-id='upload-resume-component-dropzone']//input`,
-      true,
+    const file = profile.resumeData;
+    const input = zone.querySelector('input[type="file"]');
+    if (!file?.resumeBase64 || !input?.isConnected || context.isInvalid) return;
+    // A recovered modal may already have received Confirm. Leave that
+    // selection in place and wait for the site or the applicant to finish.
+    if (input.files?.length || zone.hasAttribute("data-jobs-upload-started")) {
+      setMessage("resume-save-unconfirmed");
+      return;
+    }
+    zone.setAttribute("data-jobs-upload-started", "");
+    const result = await jobsUploadResume(file, () => input);
+    if (!result || result.hold) return setMessage("resume-save-unconfirmed");
+    const button = await JobsDOMWait.until(
+      () =>
+        context.isInvalid ||
+        !zone.isConnected ||
+        zone
+          .closest('[class*="upload-resume-modal"]')
+          ?.querySelector(
+            'button[data-test-id="confirm-upload-resume"]:not(:disabled)',
+          ),
+      { timeout: 15000 },
     );
-    await jobsWaitAndClick(
-      `[class*='upload-resume-modal'] button[data-test-id='confirm-upload-resume']`,
-    );
+    if (context.isInvalid || !zone.isConnected) return;
+    if (
+      !button ||
+      (input.files?.length && input.files[0].name !== file.fileName) ||
+      !JobsPageActions.click(button)
+    )
+      setMessage("resume-save-unconfirmed");
   });
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.eightfold.rootXPath).then(
     async ([main]) => {
       const profile = await getProfile();
       // Without an attached resume the upload dialog is opened first.
+      const attached = () =>
+        jobsFindXPath(`//button[@id='resume-upload']//p[@class='resume-name']`);
+      const live = () => !context.isInvalid && main.isConnected;
+      if (!live()) return;
       if (
-        !jobsFindXPath(
-          `//button[@id='resume-upload']//p[@class='resume-name']`,
-        ) &&
-        jobsClick(`//button[@id='resume-upload']`, true)
+        profile.resumeData?.resumeBase64 &&
+        !attached() &&
+        (jobsFindXPath(dropzone) ||
+          jobsClick(`//button[@id='resume-upload']`, true))
       ) {
-        await jobsWaitForXPathNodes(dropzone);
-        await JobsDOMWait.until(
-          () =>
-            !jobsFindXPath(dropzone) &&
-            document.getElementById(`apply-form-main-content`),
+        const done = await JobsDOMWait.until(
+          () => !live() || (!jobsFindXPath(dropzone) && attached()),
           { timeout: 60000 },
         );
+        if (!live()) return;
+        if (!done) return setMessage("resume-save-unconfirmed");
       }
       await JobsFormPipeline.settled(main.closest(`form`) || main);
       await jobsMountManualAnswerControls(context, [
@@ -307,32 +351,6 @@ async function eightfoldRunApplication({
       watchApplicationPrivacy(profile);
       await jobsWaitForXPathRemoval(privacyDialog);
       if (!form.isConnected) return;
-      const resume = form.querySelector(
-        'span[class*="upload-resume-dropzone"] input[type="file"]',
-      );
-      const upload =
-        resume?.closest(".upload-resume-focus-target") || resume?.parentElement;
-      const attached = () =>
-        upload?.querySelector(
-          '[class*="upload-module_upload-list-item-name__"]',
-        );
-      const progress = () =>
-        upload?.querySelector(
-          '[class*="upload-module_upload-list-item-progress"]',
-        );
-      if (
-        resume &&
-        profile.resumeData?.resumeBase64 &&
-        !attached() &&
-        !progress()
-      ) {
-        jobsUploadResume(profile.resumeData, () => resume);
-        await JobsDOMWait.until(() => progress() || attached(), {
-          timeout: 10000,
-        });
-      }
-      if (progress())
-        await JobsDOMWait.until(() => !progress(), { timeout: 60000 });
       await JobsFormPipeline.settled(form);
       await jobsWaitForXPathRemoval(privacyDialog);
       if (!form.isConnected) return;
@@ -345,7 +363,15 @@ async function eightfoldRunApplication({
         setMessage,
         ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.eightfold.formSubmit,
-        fill: () => eightfoldFillAlternateApplication(profile),
+        fill: (canProceed) =>
+          JobsFormPipeline.sections(
+            {
+              resume: () =>
+                eightfoldAttachment(form, profile.resumeData, canProceed),
+              personal: () => eightfoldFillAlternateApplication(profile),
+            },
+            canProceed,
+          ),
       });
     },
   );

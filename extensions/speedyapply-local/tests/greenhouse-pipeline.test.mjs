@@ -1,4 +1,5 @@
 import { explicitReply } from "./helpers/fixture-provider.mjs";
+import { profile as applicant } from "./helpers/adapter-run.mjs";
 import { formSource } from "./helpers/fixture.mjs";
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
@@ -15,7 +16,7 @@ const pageSource = await formSource(
 
 describe("Greenhouse conditional questions", () => {
   const profile = {
-    profileName: "Fixture",
+    ...applicant,
     educationData: [{ degree: "Bachelor of Arts", fieldOfStudy: "Physics" }],
   };
   const internship =

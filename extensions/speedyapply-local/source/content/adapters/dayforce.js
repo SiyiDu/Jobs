@@ -1,6 +1,8 @@
+import { confirmResume } from "../../../src/custom/upload-completion.js";
 import {
   accountCredentials,
   accountFields,
+  loginForm,
   registrationFields,
 } from "../shared/account-fields.js";
 import {
@@ -18,35 +20,22 @@ import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { pageFacts } from "../../../src/custom/page-state.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runFormStep } from "../shared/step-watcher.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsClick,
   jobsFillAccount,
   jobsFindXPath,
-  jobsFormNavigation,
   jobsUploadResume,
   jobsWaitForXPathNodes,
   jobsWatchAttribute,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
 import { jobsFormatHistoryDate } from "../shared/profile-format.js";
-async function dayforceFillLogin(
-  accountSettings,
-  canProceed = () => true,
-  onFields = undefined,
-  writeOptions = {},
-) {
-  const loginFields = accountFields(accountSettings);
-
-  return jobsFillAccount(
-    [
-      loginFields.email(`#loginForm #email`),
-      loginFields.password(`#loginForm #password`),
-    ],
-    { canProceed, onFields, ...writeOptions },
-  );
-}
+const dayforceFillLogin = loginForm(
+  "#loginForm #email",
+  "#loginForm #password",
+);
 async function dayforceFillRegistration(
   profile,
   accountSettings,
@@ -108,126 +97,117 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
     manualReview: true,
   };
   if (!(await acceptPrivacy(profile, canProceed))) return privacyHold;
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  const resume = await section(`resume`, async () => {
-    const done = `//div[@test-id='upload-file-item-test']//div[contains(@class, 'ant-upload-list-item-done')]`;
-    if (jobsFindXPath(done) || !profile.resumeData?.resumeBase64) return;
-    jobsUploadResume(
-      profile.resumeData,
-      `//input[@id='jobPostingApplication_files_resume']`,
-      true,
-    );
-    if (
-      !(await JobsDOMWait.until(
-        () => !JobsPageActions.live(canProceed) || jobsFindXPath(done),
-        { timeout: 30000 },
-      ))
-    )
-      return { hold: "Resume upload not confirmed" };
-  });
-  if (!(await acceptPrivacy(profile, canProceed))) return privacyHold;
-  await section(`personal`, () => dayforceFillPersonalInformation(profile));
-  const education = await section(`education`, () =>
-    dayforceFillRecords(
-      `educationHistory`,
-      `educationhistory`,
-      profile.educationData,
-      ["school", "fieldOfStudy"],
-      (entry, index) => {
-        const recordFields = historyFields(entry);
-        const { graduated } = educationHistory(entry);
-        const incomplete = graduated === undefined ? undefined : !graduated;
-        const field = (name) =>
-          `#jobPostingApplication_educationHistory_${index}_${name}`;
-        return [
-          recordFields.degree(field(`degreeName`)),
-          recordFields.major(field(`majorName`)),
-          recordFields.school(field(`schoolName`)),
-          {
-            name: "start",
-            find: field(`effectiveStart`),
-            answer: jobsFormatHistoryDate(entry.startDate),
-          },
-          {
-            name: "end",
-            find: field(`effectiveEnd`),
-            answer: jobsFormatHistoryDate(
-              entry.graduationDate || entry.endDate,
-            ),
-          },
-          {
-            name: "not-completed",
-            find: field(`notCompleted`),
-            checked: incomplete,
-          },
-        ];
+  return JobsFormPipeline.sections(
+    {
+      resume: async () => {
+        const done = `//div[@test-id='upload-file-item-test']//div[contains(@class, 'ant-upload-list-item-done')]`;
+        if (jobsFindXPath(done) || !profile.resumeData?.resumeBase64) return;
+        const input = document.getElementById(
+          "jobPostingApplication_files_resume",
+        );
+        return confirmResume(input, () => jobsFindXPath(done), canProceed, {
+          pending: !!document.querySelector(
+            '[test-id="upload-file-item-test"] .ant-upload-list-item-uploading',
+          ),
+          start: () => jobsUploadResume(profile.resumeData, () => input),
+        });
       },
-      canProceed,
-    ),
-  );
-  const employment = await section(`employment`, () =>
-    dayforceFillRecords(
-      `workHistory`,
-      `workhistory`,
-      profile.jobData,
-      ["company", "jobTitle"],
-      (entry, index) => {
-        const recordFields = historyFields(entry);
-        const location = JobsProfileAnswers.historyLocation(entry);
-        const place = addressFields(location);
-        const field = (name) =>
-          `#jobPostingApplication_workHistory_${index}_${name}`;
-        return [
-          recordFields.title(field(`title`)),
-          recordFields.company(field(`companyName`)),
-          {
-            name: "start",
-            find: field(`effectiveStart`),
-            answer: jobsFormatHistoryDate(entry.startDate),
+      personal: async () => {
+        if (!(await acceptPrivacy(profile, canProceed))) return privacyHold;
+        return dayforceFillPersonalInformation(profile);
+      },
+      education: () =>
+        dayforceFillRecords(
+          `educationHistory`,
+          `educationhistory`,
+          profile.educationData,
+          ["school", "fieldOfStudy"],
+          (entry, index) => {
+            const recordFields = historyFields(entry);
+            const { graduated } = educationHistory(entry);
+            const incomplete = graduated === undefined ? undefined : !graduated;
+            const field = (name) =>
+              `#jobPostingApplication_educationHistory_${index}_${name}`;
+            return [
+              recordFields.degree(field(`degreeName`)),
+              recordFields.major(field(`majorName`)),
+              recordFields.school(field(`schoolName`)),
+              {
+                name: "start",
+                find: field(`effectiveStart`),
+                answer: jobsFormatHistoryDate(entry.startDate),
+              },
+              {
+                name: "end",
+                find: field(`effectiveEnd`),
+                answer: jobsFormatHistoryDate(
+                  entry.graduationDate || entry.endDate,
+                ),
+              },
+              {
+                name: "not-completed",
+                find: field(`notCompleted`),
+                checked: incomplete,
+              },
+            ];
           },
-          {
-            name: "end",
-            find: field(`effectiveEnd`),
-            answer: entry.currentlyWorkHere
-              ? undefined
-              : jobsFormatHistoryDate(entry.endDate),
-          },
-          recordFields.current(field(`isCurrent`)),
-          place.country(field(`countryCode`), {
-            after: async (_node, live) => {
-              if (!location.state) return;
-              await JobsDOMWait.until(
-                () => {
-                  const state = document.querySelector(field(`stateCode`));
-                  return (
-                    !JobsPageActions.live(live) ||
-                    !state ||
-                    (!state.matches(':disabled, [aria-disabled="true"]') &&
-                      !state.closest(".ant-select-disabled"))
+          canProceed,
+        ),
+      employment: () =>
+        dayforceFillRecords(
+          `workHistory`,
+          `workhistory`,
+          profile.jobData,
+          ["company", "jobTitle"],
+          (entry, index) => {
+            const recordFields = historyFields(entry);
+            const location = JobsProfileAnswers.historyLocation(entry);
+            const place = addressFields(location);
+            const field = (name) =>
+              `#jobPostingApplication_workHistory_${index}_${name}`;
+            return [
+              recordFields.title(field(`title`)),
+              recordFields.company(field(`companyName`)),
+              {
+                name: "start",
+                find: field(`effectiveStart`),
+                answer: jobsFormatHistoryDate(entry.startDate),
+              },
+              {
+                name: "end",
+                find: field(`effectiveEnd`),
+                answer: entry.currentlyWorkHere
+                  ? undefined
+                  : jobsFormatHistoryDate(entry.endDate),
+              },
+              recordFields.current(field(`isCurrent`)),
+              place.country(field(`countryCode`), {
+                after: async (_node, live) => {
+                  if (!location.state) return;
+                  await JobsDOMWait.until(
+                    () => {
+                      const state = document.querySelector(field(`stateCode`));
+                      return (
+                        !JobsPageActions.live(live) ||
+                        !state ||
+                        (!state.matches(':disabled, [aria-disabled="true"]') &&
+                          !state.closest(".ant-select-disabled"))
+                      );
+                    },
+                    { timeout: 5000 },
                   );
                 },
-                { timeout: 5000 },
-              );
-            },
-          }),
-          place.state(field(`stateCode`)),
-          place.city(field(`city`)),
-          recordFields.description(field(`description`)),
-        ];
-      },
-      canProceed,
-    ),
-  );
-  const hold = [resume, education, employment].find((result) => result?.hold);
-  if (!education?.continueFill) return hold;
-  return {
-    ...hold,
-    async continueFill(live) {
-      const result = await education.continueFill(live);
-      return result?.hold ? result : hold;
+              }),
+              place.state(field(`stateCode`)),
+              place.city(field(`city`)),
+              recordFields.description(field(`description`)),
+            ];
+          },
+          canProceed,
+        ),
     },
-  };
+    canProceed,
+  );
 }
 async function dayforceFillPersonalInformation(profile) {
   const person = profileFields(profile);
@@ -379,7 +359,7 @@ async function dayforceFillRecords(
       .toLowerCase()
       .replace(/\s+/g, " ");
   const matched = new Set();
-  for (const row of saved()) {
+  const identify = (row) => {
     let labels;
     const possible = entries.filter((entry) =>
       keys.every((key) => {
@@ -405,9 +385,14 @@ async function dayforceFillRecords(
         return labels.has(expected);
       }),
     );
-    if (possible.length !== 1 || matched.has(possible[0])) return review;
-    matched.add(possible[0]);
+    return possible.length === 1 ? possible[0] : null;
+  };
+  for (const row of saved()) {
+    const entry = identify(row);
+    if (!entry || matched.has(entry)) return review;
+    matched.add(entry);
   }
+  JobsFormPipeline.progress?.(matched.size, entries.length);
   for (const entry of entries.filter((item) => !matched.has(item))) {
     const before = saved().length;
     if (
@@ -432,11 +417,16 @@ async function dayforceFillRecords(
       return review;
     if (
       !(await JobsDOMWait.until(
-        () => editor() !== open && saved().length > before,
+        () =>
+          editor() !== open &&
+          saved().length > before &&
+          saved().filter((row) => identify(row) === entry).length === 1,
         { timeout: 5000 },
       ))
     )
       return review;
+    matched.add(entry);
+    JobsFormPipeline.progress?.(matched.size, entries.length);
   }
 }
 async function dayforceFillEqualOpportunity({ employmentData: employment }) {
@@ -462,23 +452,17 @@ async function dayforceFillDisability({ employmentData: employment }) {
 // history and disclosures, then the rules (veteran status and the
 // questionnaires), AI for remaining required answers, review and navigation.
 // Sign-in and registration take the saved account.
-async function dayforceRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  accountSettings,
-  ctx: context,
-}) {
-  const run = async (fill) => {
+async function dayforceRunApplication(options) {
+  const {
+    setMessage,
+    getProfile,
+    autofillSettings,
+    accountSettings,
+    ctx: context,
+  } = options;
+  const run = (fill, visible) => {
     void jobsReportJobTitle(dayforceReadApplication().jobTitle);
-    const profile = await getProfile();
-    await JobsFormPipeline.settled(pageFacts.root() || document.body);
-    await JobsAutomatic.advance({
-      profile,
-      setMessage,
-      ...jobsFormNavigation("dayforce", pageFacts.root(), autofillSettings),
-      fill: fill && ((canProceed) => fill(profile, canProceed)),
-    });
+    return runFormStep("dayforce", options, fill, { visible });
   };
   const credentialFields =
     "#loginForm #email,#loginForm #password,#registrationForm #emailAddress,#registrationForm #confirmEmailAddress,#registrationForm #password,#registrationForm #confirmPassword";
@@ -495,13 +479,7 @@ async function dayforceRunApplication({
           },
           switchToCreateAccount:
             '#loginForm a[href^="/globalidentity/account/register"]',
-          fill: (canProceed, onFields, writeOptions) =>
-            dayforceFillLogin(
-              accountSettings,
-              canProceed,
-              onFields,
-              writeOptions,
-            ),
+          fill: dayforceFillLogin.bind(null, accountSettings),
           settings: autofillSettings,
           report: setMessage,
           ctx: context,
@@ -568,7 +546,11 @@ async function dayforceRunApplication({
     );
   jobsWaitForXPathNodes(
     `//input[@id='jobPostingApplication_files_resume']`,
-  ).then(() => run(dayforceFillApplication));
+  ).then(() =>
+    run(dayforceFillApplication, () =>
+      document.getElementById("jobPostingApplication_files_resume"),
+    ),
+  );
   const steps = new Map([
     [`equal-employment-opportunity-title`, dayforceFillEqualOpportunity],
     [`disability-form-questionnaire-title`, dayforceFillDisability],
@@ -578,19 +560,30 @@ async function dayforceRunApplication({
     `//div[@test-id='application-step-questionnaire']//h2[@test-id]`,
     `test-id`,
     (step) => {
-      step && run(steps.get(step) || null);
+      step &&
+        run(
+          steps.get(step) || null,
+          () =>
+            document
+              .querySelector(
+                '[test-id="application-step-questionnaire"] h2[test-id]',
+              )
+              ?.getAttribute("test-id") === step,
+        );
     },
     true,
   );
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.dayforce.reviewXPath).then(
     () =>
-      run(() =>
-        JobsFormPipeline.bind([
-          consentField(
-            "acknowledged",
-            JobsPlatformConfig.structure.dayforce.acknowledgement,
-          ),
-        ]),
+      run(
+        () =>
+          JobsFormPipeline.bind([
+            consentField(
+              "acknowledged",
+              JobsPlatformConfig.structure.dayforce.acknowledgement,
+            ),
+          ]),
+        () => jobsFindXPath(JobsPlatformConfig.structure.dayforce.reviewXPath),
       ),
   );
 }

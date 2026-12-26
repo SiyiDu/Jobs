@@ -88,6 +88,26 @@ function fixture(t, initialUrl = url, fetch = undefined) {
   return { ...h, w, present, requests, read };
 }
 
+test("the panel restores section progress without collecting answers or employer names", async (t) => {
+  const h = fixture(t);
+  const step = { name: "employment", state: "running", done: 1, total: 2 };
+  await h.present("in-progress", {
+    reason: "employment",
+    sections: [
+      { ...step, company: "Example" },
+      { name: "unknown", state: "running" },
+    ],
+  });
+  for (const replay of [false, true]) {
+    if (replay) delete h.storage["jobsPanel:1:status"];
+    const { status } = await h.read();
+    assert.equal(status.text, "正在核对工作经历");
+    assert.deepEqual(JSON.parse(JSON.stringify(status.sections)), [step]);
+  }
+  await h.present("preparing");
+  assert.equal((await h.read()).status.sections, undefined);
+});
+
 test("inline confirmation and panel recovery share the close decision even after a failed save", async (t) => {
   const posting = "https://apply.workable.com/fixture/j/123456/";
   const h = fixture(t, posting + "apply/");

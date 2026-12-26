@@ -8,7 +8,7 @@ import {
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runFormStep } from "../shared/step-watcher.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -17,7 +17,6 @@ import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
   jobsFindXPath,
-  jobsFormNavigation,
   jobsUploadResume,
   jobsWaitForCssNodes,
 } from "../shared/dom-controls.js";
@@ -25,28 +24,18 @@ import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 // Each Tesla step runs as one page pipeline: declared Profile facts and
 // acknowledgements, then the rules (the legal questions, veteran status),
 // AI for remaining required answers, review and navigation.
-async function teslaRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
+async function teslaRunApplication(options) {
+  const { autofillSettings, ctx: context } = options;
   const step = (selector, fill) =>
     jobsWaitForCssNodes(selector).then(async ([root]) => {
       void jobsReportJobTitle(teslaReadApplication().jobTitle);
-      const profile = await getProfile();
       await jobsMountManualAnswerControls(context, [
         [`//textarea`, `../preceding-sibling::label`],
       ]);
-      await JobsFormPipeline.settled(root);
-      const form =
-        root.closest(JobsPlatformConfig.structure.tesla.root) || root;
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        ...jobsFormNavigation("tesla", form, autofillSettings),
-        fill: fill && ((current) => fill(profile, current)),
+      return runFormStep("tesla", options, fill, {
+        visible: () => root.isConnected,
+        findRoot: () =>
+          root.closest(JobsPlatformConfig.structure.tesla.root) || root,
       });
     });
   step(
@@ -63,59 +52,80 @@ async function teslaFillPersonalInformation(profile, canProceed = () => true) {
   const person = profileFields(profile);
   const name = profile.nameData,
     answers = JobsProfileAnswers;
-  await JobsFormPipeline.bind([
-    person.firstName(`input[name='personal.firstName']`),
-    person.lastName(`input[name='personal.lastName']`),
+  return JobsFormPipeline.sections(
     {
-      name: "preferred-name",
-      find: `input[name='personal.preferredName']`,
-      answer:
-        name.preferredName &&
-        name.preferredFirstName + ` ` + name.preferredLastName,
-    },
-    person.phone(`input[name='personal.phone']`),
-    person.phoneType(`select[name='personal.phoneType']`),
-    person.email(`input[name='personal.email']`),
-    addressFields(profile.addressData).country(
-      `select[name='personal.country']`,
-    ),
-  ]);
-  profile.resumeData?.resumeBase64 &&
-    jobsUploadResume(profile.resumeData, `input[name='personal.resume']`);
-  // Structure: one profile-link row per website, added with the page's button.
-  const links = jobsProfileWebsiteEntries(profile.websiteData).map(
-      (entry) => entry.url,
-    ),
-    row = (index) => `//div[contains(@class,'ProfileLink_')][${index + 1}]`;
-  for (
-    let index = 0;
-    index < links.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    if (!jobsFindXPath(row(index))) {
-      if (
-        !jobsClick(
-          `//div[contains(@class,'ProfileLink')]//span[contains(@class,'Add')]/..`,
-          true,
-        )
-      )
-        break;
-      if (
-        !(await JobsDOMWait.until(() => jobsFindXPath(row(index)), {
-          timeout: 5000,
-        }))
-      )
-        break;
-    }
-    await JobsFormPipeline.bind([
-      { name: "website", find: `${row(index)}//input`, answer: links[index] },
-      {
-        name: "website-type",
-        find: `${row(index)}//select`,
-        answer: answers.websiteTypeSpec(links[index], profile.websiteData),
+      personal: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`input[name='personal.firstName']`),
+          person.lastName(`input[name='personal.lastName']`),
+          {
+            name: "preferred-name",
+            find: `input[name='personal.preferredName']`,
+            answer:
+              name.preferredName &&
+              name.preferredFirstName + ` ` + name.preferredLastName,
+          },
+          person.phone(`input[name='personal.phone']`),
+          person.phoneType(`select[name='personal.phoneType']`),
+          person.email(`input[name='personal.email']`),
+          addressFields(profile.addressData).country(
+            `select[name='personal.country']`,
+          ),
+        ]),
+      resume:
+        profile.resumeData?.resumeBase64 &&
+        (() =>
+          jobsUploadResume(
+            profile.resumeData,
+            `input[name='personal.resume']`,
+          )),
+      websites: async () => {
+        // Structure: one profile-link row per website, added with the page's button.
+        const links = jobsProfileWebsiteEntries(profile.websiteData).map(
+            (entry) => entry.url,
+          ),
+          row = (index) =>
+            `//div[contains(@class,'ProfileLink_')][${index + 1}]`;
+        for (
+          let index = 0;
+          index < links.length && JobsPageActions.live(canProceed);
+          index++
+        ) {
+          if (!jobsFindXPath(row(index))) {
+            if (
+              !jobsClick(
+                `//div[contains(@class,'ProfileLink')]//span[contains(@class,'Add')]/..`,
+                true,
+              )
+            )
+              break;
+            if (
+              !(await JobsDOMWait.until(() => jobsFindXPath(row(index)), {
+                timeout: 5000,
+              }))
+            )
+              break;
+          }
+          await JobsFormPipeline.bind([
+            {
+              name: "website",
+              find: `${row(index)}//input`,
+              answer: links[index],
+            },
+            {
+              name: "website-type",
+              find: `${row(index)}//select`,
+              answer: answers.websiteTypeSpec(
+                links[index],
+                profile.websiteData,
+              ),
+            },
+          ]);
+        }
       },
-    ]);
-  }
+    },
+    canProceed,
+  );
 }
 async function teslaFillLegalPage(profile) {
   await JobsFormPipeline.bind([

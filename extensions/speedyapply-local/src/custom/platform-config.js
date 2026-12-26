@@ -798,7 +798,8 @@ const ashbyTitle = (node) => {
   return null;
 };
 const ashby = {
-  upload: (node, run) => JobsAshbySavedControls?.upload(node, run),
+  upload: (node, run, { file }) =>
+    JobsAshbySavedControls?.upload(node, run, file),
   questionBox: ".ashby-application-form-field-entry",
   questionTitle: ".ashby-application-form-question-title",
   errorSelector: "[data-field-path] > " + ASHBY_FIELD_ERROR,
@@ -913,12 +914,17 @@ const breezy = {
 const lever = {
   fallbackLabel: (node) =>
     node.matches("input[name='org']") ? "Current company" : undefined,
-  upload: (node, run) =>
-    awaitUpload(node, run, {
-      working: ".resume-upload-working",
-      success: ".resume-upload-success",
-      failure: ".resume-upload-failure,.resume-upload-oversize",
-    }),
+  upload: (node, run, { file, canProceed }) =>
+    awaitUpload(
+      node,
+      run,
+      {
+        working: ".resume-upload-working",
+        success: ".resume-upload-success",
+        failure: ".resume-upload-failure,.resume-upload-oversize",
+      },
+      { canProceed, resumeExisting: !!file && node.files?.[0] === file },
+    ),
   // This server response survives field edits until the next native submit.
   // Field-local errors and newly emitted banners remain current errors.
   retainedErrorSelector: ".application-form > .error-message",

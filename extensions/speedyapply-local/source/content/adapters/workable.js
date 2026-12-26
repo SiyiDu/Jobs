@@ -6,7 +6,6 @@ import { JobsTextDateControls } from "../../../src/custom/text-date-controls.js"
 import { educationHistory } from "../../../src/custom/education-history.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
@@ -53,39 +52,96 @@ async function workableFillApplication(
   root = document,
 ) {
   const person = profileFields(profile);
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
   const address = profile.addressData;
-  await section(`contact`, () =>
-    JobsFormPipeline.bind([
-      person.firstName(`#firstname`),
-      person.lastName(`#lastname`),
-      person.email(`#email`),
-      person.phone(`[name='phone']`),
-      {
-        name: "address",
-        find: `#address`,
-        answer: `${address.line1}${address.line2 ? ` ` + address.line2 : ``} ${address.postalCode} ${address.city}, ${address.state || address.country}`,
-      },
-    ]),
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`#firstname`),
+          person.lastName(`#lastname`),
+          person.email(`#email`),
+          person.phone(`[name='phone']`),
+          {
+            name: "address",
+            find: `#address`,
+            answer: `${address.line1}${address.line2 ? ` ` + address.line2 : ``} ${address.postalCode} ${address.city}, ${address.state || address.country}`,
+          },
+        ]),
+      education: () =>
+        workableAddEntries(
+          `education`,
+          profile.educationData,
+          (entry) => {
+            const recordFields = historyFields(entry);
+            return [
+              recordFields.school(`#school`),
+              recordFields.major(`#field_of_study`, { name: "field-of-study" }),
+              recordFields.degree(`#degree`),
+              {
+                name: "start-date",
+                find: `input[name='start_date']`,
+                answer: entry.startDate && workableFormatMonth(entry.startDate),
+              },
+              {
+                name: "end-date",
+                find: `input[name='end_date']`,
+                // Workable caps attendance at this month. A projected graduation
+                // is not the end of an ongoing enrollment.
+                answer: educationHistory(entry).attendanceEnd?.slice(0, 7),
+              },
+            ];
+          },
+          canProceed,
+          root,
+        ),
+      experience: () =>
+        workableAddEntries(
+          `experience`,
+          profile.jobData,
+          (entry) => {
+            const recordFields = historyFields(entry);
+            return [
+              recordFields.title(`#title`),
+              recordFields.company(`#company`),
+              recordFields.location(`#location`),
+              recordFields.description(`#summary`, { name: "summary" }),
+              {
+                name: "start-date",
+                find: `input[name='start_date']`,
+                answer: entry.startDate && workableFormatMonth(entry.startDate),
+              },
+              {
+                name: "end-date",
+                find: `input[name='end_date']`,
+                answer: entry.endDate && workableFormatMonth(entry.endDate),
+              },
+              recordFields.current(`input[name='current']`),
+            ];
+          },
+          canProceed,
+          root,
+        ),
+      resume:
+        profile.resumeData?.resumeBase64 &&
+        (() => {
+          const findPicker = () =>
+            root.querySelector(`input[data-ui='resume']`);
+          const picker = findPicker();
+          const pickerScope = picker?.parentElement;
+          return jobsEnsureResume(
+            profile.resumeData,
+            picker,
+            canProceed,
+            (visible) =>
+              workableResumeName(
+                findPicker()?.parentElement ?? pickerScope,
+                visible,
+              ),
+          );
+        }),
+    },
+    canProceed,
   );
-  // An unsaved optional history editor blocks navigation, not the independent
-  // resume picker. Keep the editor hold even when the upload succeeds.
-  const history = await workableFillHistory(profile, canProceed, root, section);
-  if (profile.resumeData?.resumeBase64 && JobsPageActions.live(canProceed)) {
-    const findPicker = () => root.querySelector(`input[data-ui='resume']`);
-    const picker = findPicker();
-    const pickerScope = picker?.parentElement;
-    const attachment = await jobsEnsureResume(
-      profile.resumeData,
-      picker,
-      canProceed,
-      (visible) =>
-        workableResumeName(findPicker()?.parentElement ?? pickerScope, visible),
-    );
-    return history || attachment;
-  }
-  return history;
 }
 function workableResumeName(scope, visible) {
   // Workable splits the displayed name for truncation. Its preview and delete
@@ -111,75 +167,6 @@ function workableResumeName(scope, visible) {
     if (remove) return name;
   }
   return null;
-}
-async function workableFillHistory(profile, canProceed, root, section) {
-  const education = await section(`education`, () =>
-    workableAddEntries(
-      `education`,
-      profile.educationData,
-      (entry) => {
-        const recordFields = historyFields(entry);
-        return [
-          recordFields.school(`#school`),
-          recordFields.major(`#field_of_study`, { name: "field-of-study" }),
-          recordFields.degree(`#degree`),
-          {
-            name: "start-date",
-            find: `input[name='start_date']`,
-            answer: entry.startDate && workableFormatMonth(entry.startDate),
-          },
-          {
-            name: "end-date",
-            find: `input[name='end_date']`,
-            // Workable caps attendance at this month. A projected graduation
-            // is not the end of an ongoing enrollment.
-            answer: educationHistory(entry).attendanceEnd?.slice(0, 7),
-          },
-        ];
-      },
-      canProceed,
-      root,
-    ),
-  );
-  if (education === null || education?.hold)
-    return (
-      education || { hold: "education entry was not saved", manualReview: true }
-    );
-  const experience = await section(`experience`, () =>
-    workableAddEntries(
-      `experience`,
-      profile.jobData,
-      (entry) => {
-        const recordFields = historyFields(entry);
-        return [
-          recordFields.title(`#title`),
-          recordFields.company(`#company`),
-          recordFields.location(`#location`),
-          recordFields.description(`#summary`, { name: "summary" }),
-          {
-            name: "start-date",
-            find: `input[name='start_date']`,
-            answer: entry.startDate && workableFormatMonth(entry.startDate),
-          },
-          {
-            name: "end-date",
-            find: `input[name='end_date']`,
-            answer: entry.endDate && workableFormatMonth(entry.endDate),
-          },
-          recordFields.current(`input[name='current']`),
-        ];
-      },
-      canProceed,
-      root,
-    ),
-  );
-  if (experience === null || experience?.hold)
-    return (
-      experience || {
-        hold: "experience entry was not saved",
-        manualReview: true,
-      }
-    );
 }
 // Structure: one inline section per Profile entry, opened with the page's
 // add button and closed with its save button.

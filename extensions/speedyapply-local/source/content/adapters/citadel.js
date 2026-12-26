@@ -16,8 +16,9 @@ const { root: formSelector } = platformStructure.citadel;
 // The button contains a second, animated copy of its label.
 export function isCitadelStartButton(button) {
   return (
-    button.querySelector("[data-btn-site-label-default]")?.textContent.trim() ===
-    "Start Application"
+    button
+      .querySelector("[data-btn-site-label-default]")
+      ?.textContent.trim() === "Start Application"
   );
 }
 
@@ -47,43 +48,42 @@ export async function citadelFillApplication(profile, canProceed) {
   if (!form || !canProceed()) return;
   const find = (selector) => () => form.querySelector(selector);
   const person = profileFields(profile);
-  await JobsFormPipeline.bind(
-    [
-      person.firstName(find('input[name="firstName"]')),
-      person.lastName(find('input[name="lastName"]')),
-      person.preferredName(find('input[name="preferredName"]')),
-      person.email(find('input[name="email"]')),
-      person.phone(find('input[name="phones"]')),
-    ],
-    { canProceed },
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind(
+          [
+            person.firstName(find('input[name="firstName"]')),
+            person.lastName(find('input[name="lastName"]')),
+            person.preferredName(find('input[name="preferredName"]')),
+            person.email(find('input[name="email"]')),
+            person.phone(find('input[name="phones"]')),
+          ],
+          { canProceed },
+        ),
+      resume: () => {
+        const resumePickers = [
+          ...form.querySelectorAll(
+            '[data-form-field]:has([data-form-field-attachment-trigger]) > input[type="file"]',
+          ),
+        ].filter(
+          (input) =>
+            input instanceof HTMLInputElement &&
+            [...input.labels].some((label) =>
+              /\bresume\b|résumé/i.test(label.textContent),
+            ),
+        );
+        return jobsEnsureResume(
+          profile.resumeData,
+          resumePickers.length === 1 ? resumePickers[0] : null,
+          canProceed,
+        );
+      },
+      education: () =>
+        citadelEducation(form, profile.educationData, canProceed),
+    },
+    canProceed,
   );
-  const resumePickers = [
-    ...form.querySelectorAll(
-      '[data-form-field]:has([data-form-field-attachment-trigger]) > input[type="file"]',
-    ),
-  ].filter(
-    (input) =>
-      input instanceof HTMLInputElement &&
-      [...input.labels].some((label) =>
-        /\bresume\b|résumé/i.test(label.textContent),
-      ),
-  );
-  const attachment = await JobsFormPipeline.section(
-    "resume",
-    () =>
-      jobsEnsureResume(
-        profile.resumeData,
-        resumePickers.length === 1 ? resumePickers[0] : null,
-        canProceed,
-      ),
-    { canProceed },
-  );
-  const history = await JobsFormPipeline.section(
-    "education",
-    () => citadelEducation(form, profile.educationData, canProceed),
-    { canProceed },
-  );
-  return attachment || history;
 }
 
 function citadelEducation(form, entries, canProceed) {

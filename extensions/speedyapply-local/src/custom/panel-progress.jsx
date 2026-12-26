@@ -19,7 +19,14 @@ import {
 } from "./completion-issues.js";
 import { jobLabel, queueGroup, queueLabels } from "./console-model.js";
 import { DeferButton, focusPage } from "./panel-pages.jsx";
-import { statusGroup, statusLabels, statusColors } from "./status-catalog.js";
+import {
+  statusGroup,
+  statusLabels,
+  statusColors,
+  canRecheckSection,
+  sectionNames,
+  sectionStates,
+} from "./status-catalog.js";
 import { validEmailVerificationCode } from "./email-verification.js";
 
 // What the plugin does once the page is filled, from the person's settings.
@@ -96,7 +103,8 @@ function VerificationInput({ length, numeric, fill }) {
  * @property {{data?: {items: any[], blockers?: any[]}}} [review]
  * @property {{canFill?: boolean, canRetrySignIn?: boolean, signInMethods?: string[], dismissible?: boolean,
  *   canRestore?: boolean, verification?: {id: string, length: number, numeric?: boolean},
- *   phase?: string, blockers?: any[], run?: string}} [status]
+ *   phase?: string, blockers?: any[], run?: string,
+ *   sections?: {name:string,state:string,done?:number,total?:number}[]}} [status]
  * @property {{mode:string}} [operator]
  * @property {{title?:string, company?:string}} [job]
  * @property {string} [title]
@@ -124,6 +132,7 @@ export function PanelProgress({
   const review = state.review?.data;
   const current = pages.find((row) => row.tabId === state.tabId);
   const verification = state.status?.verification;
+  const sections = state.status?.sections;
   const group = review
     ? "attention"
     : statusGroup(state.observedPhase || state.status?.phase || "");
@@ -134,6 +143,10 @@ export function PanelProgress({
     : 0;
   const blockers = review ? [] : readCompletionIssues(state.status?.blockers);
   const agent = state.operator && state.operator.mode !== "person";
+  const recheck =
+    !agent &&
+    state.status?.run === "started" &&
+    canRecheckSection(state.status.phase, sections);
   // One button follows the application: 开始 before it starts, 暂停 while it
   // runs, 继续 once paused. A submitted application has nothing to control.
   const runAction =
@@ -220,6 +233,22 @@ export function PanelProgress({
           {group === "working" && <Spinner size="sm" aria-hidden="true" />}
         </div>
         {!choosing && deferButton}
+        {sections?.length > 0 && group !== "submitted" && !verification && (
+          <details className="panel-steps" key={state.tabId}>
+            <summary>本页步骤</summary>
+            <ol>
+              {sections.map(({ name, state, done, total }) => (
+                <li key={name} data-state={state}>
+                  <span>{sectionNames[name]}</span>
+                  <span>
+                    {total ? `${done}/${total} · ` : ""}
+                    {sectionStates[state]}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
         {group === "working" &&
           !state.status?.phase?.startsWith("mail-") &&
           nextStep(settings) && (
@@ -332,9 +361,9 @@ export function PanelProgress({
                 <Button
                   size="sm"
                   variant="secondary"
-                  onPress={() => void act("draft")}
+                  onPress={() => void act(recheck ? "resume" : "draft")}
                 >
-                  准备本页回答
+                  {recheck ? "重新检查并继续" : "准备本页回答"}
                 </Button>
               )}
           </div>

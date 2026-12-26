@@ -93,3 +93,25 @@ test("healthy frames and disconnected installations never restart filling", asyn
   await disabled.run();
   assert.equal(disabled.calls.length, 0);
 });
+test("only a missing hook needs injection, even when the parent has not started", async () => {
+  const frames = [
+    { frameId: 0, result: "waiting" },
+    { frameId: 1, result: "starting" },
+    { frameId: 2, result: "blocked" },
+    { frameId: 3, result: false },
+  ];
+  const h = harness({ frames });
+  await h.run();
+  const probe = h.calls[0].func;
+  assert.equal(
+    await vm.runInNewContext(`(${probe})()`, {
+      __jobsReconnectPage: () => new Promise(() => {}),
+    }),
+    "attached",
+  );
+  assert.equal(await vm.runInNewContext(`(${probe})()`), false);
+  const scripts = h.calls.filter((call) => call.files);
+  assert.equal(scripts.length, 2);
+  for (const script of scripts)
+    assert.deepEqual([...script.target.frameIds], [3]);
+});

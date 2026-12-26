@@ -8,45 +8,31 @@ import {
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { pageFacts } from "../../../src/custom/page-state.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runFormStep } from "../shared/step-watcher.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsClick,
-  jobsFormNavigation,
+  jobsFindXPath,
   jobsUploadResume,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 // Each Seek step runs as one page pipeline: declared Profile facts, history
 // drawers and skills, then the rules, AI for remaining required answers,
 // review and navigation. The last step submits from the review page.
-async function seekRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-}) {
+async function seekRunApplication(options) {
+  const { autofillSettings } = options;
   const current = (name) =>
     `//ol//li//button[@tabindex='0' and @aria-current='step' and contains(., '${name}')]`;
   const step = (name, fill, last = false) =>
-    jobsWaitForXPathNodes(current(name)).then(async () => {
-      // The step's form is the page's application root.
-      const profile = await getProfile();
-      await JobsFormPipeline.settled(pageFacts.root() || document.body);
-      await JobsAutomatic.advance({
-        profile,
-        setMessage,
-        ...jobsFormNavigation(
-          "seek",
-          pageFacts.root(),
-          autofillSettings,
-          last ? "submit" : "next",
-        ),
+    jobsWaitForXPathNodes(current(name)).then(() =>
+      runFormStep("seek", options, fill, {
+        expected: last ? "submit" : "next",
         review: last,
-        fill: fill && ((canProceed) => fill(profile, canProceed)),
-      });
-    });
+        visible: () => jobsFindXPath(current(name)),
+      }),
+    );
   step(`document`, seekFillDocumentsPage);
   step(`question`, null);
   step(`SEEK`, seekFillProfilePage);
@@ -55,7 +41,7 @@ async function seekRunApplication({
     seekTrackApplication(Boolean(autofillSettings.saveApplications)),
   );
 }
-async function seekFillDocumentsPage(profile) {
+async function seekFillDocumentsPage(profile, canProceed = () => true) {
   const person = profileFields(profile);
   const answers = JobsProfileAnswers;
   // Personal details open as an editable panel only when Seek lacks them.
@@ -92,8 +78,14 @@ async function seekFillDocumentsPage(profile) {
         answer: answers.literalSpec("known-answer", fileName),
       },
     ]);
-  else if (profile.resumeData?.resumeBase64)
-    jobsUploadResume(profile.resumeData, `input#resume-fileFile`);
+  else if (profile.resumeData?.resumeBase64) {
+    const upload = await JobsFormPipeline.section(
+      "resume",
+      () => jobsUploadResume(profile.resumeData, `input#resume-fileFile`),
+      { canProceed },
+    );
+    if (upload?.hold) return upload;
+  }
   await JobsFormPipeline.bind([
     {
       name: "cover-letter-none",
@@ -103,15 +95,15 @@ async function seekFillDocumentsPage(profile) {
   ]);
 }
 async function seekFillProfilePage(profile, canProceed = () => true) {
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  await section(`employment`, () =>
-    seekFillEmploymentHistory(profile.jobData, canProceed),
+  return JobsFormPipeline.sections(
+    {
+      employment: () => seekFillEmploymentHistory(profile.jobData, canProceed),
+      education: () =>
+        seekFillEducationHistory(profile.educationData, canProceed),
+      skills: () => seekFillSkills(profile.skillsData),
+    },
+    canProceed,
   );
-  await section(`education`, () =>
-    seekFillEducationHistory(profile.educationData, canProceed),
-  );
-  await section(`skills`, () => seekFillSkills(profile.skillsData));
 }
 // Never open an existing drawer by position. Reserve matching cards and
 // leave incomplete/ambiguous summaries for the applicant.

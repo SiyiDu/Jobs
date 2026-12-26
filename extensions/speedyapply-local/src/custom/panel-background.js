@@ -12,6 +12,7 @@ import { isWorkdayReceipt } from "./receipt-sites.js";
 import { readSubmitAttempt, submissionJobForPage } from "./tab-submissions.js";
 import {
   autoCloseReason,
+  readSections,
   receiptSettled,
   statusText,
 } from "./status-catalog.js";
@@ -178,6 +179,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         documentUrl: await panelStatusLocation(documentUrl),
         text,
         blockers: readCompletionIssues(message.blockers),
+        ...(message.sections
+          ? { sections: readSections(message.sections) }
+          : {}),
         phase,
         ...(["email-verification", "account-verification"].includes(phase) &&
         message.run === "started" &&

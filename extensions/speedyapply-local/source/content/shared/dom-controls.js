@@ -340,9 +340,15 @@ function jobsUploadResume(resume, selector, useXPath = false, root = document) {
 }
 function jobsUploadResumeValue(resume, input) {
   if (!JobsPageActions.allowed() || !input) return null;
+  const selected = input.files?.[0];
+  if (
+    selected &&
+    (input.files.length !== 1 || selected.name !== resume.fileName)
+  )
+    return { hold: "Review the resume attachment", manualReview: true };
   return uploadPdf(
     input,
-    jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
+    selected || jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
   );
 }
 // Keep user-selected files. A different filename is a reason to review the

@@ -80,14 +80,18 @@ export async function reconnectPages() {
               tabId: tab.id,
               allFrames: known.has(tab.id) && script.all_frames === true,
             },
-            func: async () => {
+            func: () => {
               if (!globalThis.__jobsReconnectPage) return false;
-              await globalThis.__jobsReconnectPage();
-              return true;
+              // This probe only tests installation. Never queue other tabs
+              // behind a form waiting for its connection to come back.
+              void Promise.resolve(globalThis.__jobsReconnectPage()).catch(
+                () => {},
+              );
+              return "attached";
             },
           });
           const missing = frames
-            .filter((frame) => frame.result !== true)
+            .filter((frame) => frame.result === false)
             .map((frame) => frame.frameId);
           if (!missing.length) continue;
           const target = { tabId: tab.id, frameIds: missing };

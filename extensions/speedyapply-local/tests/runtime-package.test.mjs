@@ -23,6 +23,7 @@ const shell = await fixtureSource(
   {
     doubles: {
       "source/content/routing.js": ["jobsAdapterRoutes", "jobsRunAdapter"],
+      "control-content": ["JobsPageSession"],
     },
   },
 );
@@ -113,7 +114,10 @@ test("account credentials stay within supported same-origin documents, including
         registration.replace("Register", "ApplicationMethods"),
         registration.replace("fixture.avature.net", "other-company.invalid"),
         registration.replace("jobId", "pipelineId"),
-        registration.replace("fixture.avature.net", "careers.mantech.com.invalid"),
+        registration.replace(
+          "fixture.avature.net",
+          "careers.mantech.com.invalid",
+        ),
         registration.replace(".net/", ".net.invalid/"),
         registration.replace(".net/", ".net:8443/"),
         registration.replace("https:", "http:"),
@@ -287,6 +291,7 @@ function fixture(
   };
   w.TextEncoder = TextEncoder;
   w.JobsJobMatch = JobsJobMatch;
+  w.JobsPageSession = {};
 
   w.eval(shell);
   return {
@@ -299,6 +304,122 @@ function fixture(
     },
   };
 }
+test("a worker wakeup retries failed startup once, without focus or a second injection", async (t) => {
+  const h = fixture();
+  t.after(() => h.close());
+  const { w } = h;
+  const send = w.chrome.runtime.sendMessage;
+  const timeout = w.setTimeout.bind(w);
+  let backoff,
+    online = false,
+    reads = 0;
+  w.setTimeout = (fn, ms, ...args) => {
+    if (ms !== 1000) return timeout(fn, ms, ...args);
+    backoff = fn;
+  };
+  w.chrome.runtime.sendMessage = async (message) => {
+    if (message.type === "getAutofillConfig") {
+      reads++;
+      if (!online) {
+        if (reads === 2) return undefined;
+        throw Error("Offline");
+      }
+    }
+    return send(message);
+  };
+  w.watchPage();
+  await tick();
+  backoff();
+  await tick();
+  assert.equal(reads, 2);
+  assert.equal(await w.__jobsReconnectPage(), "waiting");
+  assert.equal(h.runs.length, 0);
+  online = true;
+  const wake = w.__jobsReconnectPage();
+  w.dispatchEvent(new w.Event("online"));
+  assert.equal(await w.__jobsReconnectPage(), "starting");
+  assert.equal(await wake, "ready");
+  assert.equal(await w.__jobsReconnectPage(), "ready");
+  assert.equal(reads, 4);
+  assert.equal(h.runs.length, 1);
+});
+test("a failed Profile read can resume in place, but a pause or a deleted Profile stops it", async (t) => {
+  for (const expected of ["resume", "pause", "deleted"]) {
+    const h = fixture();
+    t.after(h.close);
+    const { w } = h;
+    const send = w.chrome.runtime.sendMessage;
+    let reads = 0,
+      starts = 0,
+      continued = 0;
+    w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type === "jobs:tab-profile" && !reads++)
+        return {
+          error:
+            expected === "deleted"
+              ? "本页 Profile 已删除"
+              : "无法获取最新 Profile",
+        };
+      return send(message);
+    };
+    w.jobsRunAdapter = async (route, options) => {
+      starts++;
+      const data = await options.getProfile();
+      if (data.profileName === "Intern") continued++;
+    };
+    const context = w.watchPage();
+    await tick();
+    assert.deepEqual([reads, starts, continued], [1, 1, 0]);
+    if (expected === "pause") context.abort("pause");
+    else {
+      void w.__jobsReconnectPage();
+      w.dispatchEvent(new w.Event("online"));
+    }
+    await tick();
+    assert.deepEqual(
+      [reads, starts, continued],
+      expected === "resume" ? [2, 1, 1] : [1, 1, 0],
+      expected,
+    );
+  }
+});
+test("continue rechecks a held section once, rejecting working and stale requests", async (t) => {
+  const h = fixture();
+  t.after(h.close);
+  const listeners = new Set();
+  h.w.chrome.runtime.onMessage = {
+    addListener: (fn) => listeners.add(fn),
+    removeListener: (fn) => listeners.delete(fn),
+  };
+  h.w.watchPage();
+  await tick();
+  const previous = h.runs[0];
+  const command = {
+    type: "jobs:status-command",
+    id: h.sent.findLast((message) => message.type === "jobs:panel-status").id,
+    action: "resume",
+  };
+  const resume = () =>
+    new Promise((resolve) => {
+      for (const fn of listeners)
+        if (fn(command, { id: "jobs" }, resolve)) return;
+    });
+  await previous.setMessage("in-progress", {
+    sections: [{ name: "employment", state: "running" }],
+  });
+  assert.ok((await resume()).error);
+  assert.equal(h.runs.length, 1);
+  await previous.setMessage("complete-manually", {
+    reason: "history_review_experience",
+    sections: [{ name: "employment", state: "held" }],
+  });
+  assert.equal((await resume()).ok, true);
+  assert.ok(previous.ctx.isInvalid);
+  assert.equal(h.runs.length, 2);
+  assert.equal(h.runs[1].jobsRecovery, true);
+  assert.ok((await resume()).error);
+  assert.equal(h.runs.length, 2);
+});
 test("an adapter exception cannot trigger automatic replay of potentially completed writes", async (t) => {
   const h = fixture();
   t.after(() => h.close());
@@ -307,11 +428,13 @@ test("an adapter exception cannot trigger automatic replay of potentially comple
     attempts++;
     throw Error("Synthetic failure after adapter entry");
   };
+  h.w.__jobsRecoveryStart = true;
   h.w.watchPage();
   await tick();
   h.w.dispatchEvent(new h.w.Event("focus"));
   h.w.document.body.append(h.w.document.createElement("div"));
   await tick();
+  assert.equal(await h.w.__jobsReconnectPage(), "blocked");
   assert.equal(attempts, 1);
 });
 test("custom-domain injection checks branded iCIMS, Greenhouse and SuccessFactors postings without a local job binding", async () => {

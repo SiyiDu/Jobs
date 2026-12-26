@@ -1,4 +1,8 @@
 import {
+  confirmResume,
+  resumePending,
+} from "../../../src/custom/upload-completion.js";
+import {
   profileFields,
   addressFields,
   consentField,
@@ -70,7 +74,6 @@ async function pinpointRunApplication({
         setMessage,
         ...jobsFormNavigation("pinpoint", form, autofillSettings),
         fill: (current) => pinpointFillApplication(profile, current, form),
-        repairOnResume: (current) => pinpointResume(profile, current, form),
       });
     },
     () => setMessage(null),
@@ -78,7 +81,7 @@ async function pinpointRunApplication({
 }
 async function pinpointResume(profile, canProceed, form) {
   const find = () => form.querySelector(pinpointCvSelector);
-  const failed = { hold: "resume_upload_unconfirmed", waitForAttachment: true };
+
   const loading = () =>
     form.querySelector(
       "#application-fieldset-profile .react-suspense-fallback",
@@ -88,28 +91,24 @@ async function pinpointResume(profile, canProceed, form) {
       root: form,
       timeout: 5000,
     });
-    if (loading() && !find()) return failed;
+    if (loading() && !find()) return resumePending;
   }
   const input = find();
-  if (!input || !canProceed() || pinpointAttached(input)) return;
-  if (!input.files?.length) {
-    if (!profile.resumeData?.resumeBase64) return;
-    const started = await JobsFormPipeline.section(
-      "resume",
-      () => jobsUploadResume(profile.resumeData, find),
-      { canProceed },
-    );
-    if (!started || started.hold) return failed;
-  }
-  const ready = await JobsDOMWait.until(
+  if (!input || (!input.files?.length && !profile.resumeData?.resumeBase64))
+    return;
+  return confirmResume(
+    input,
     () => {
-      if (!canProceed() || !form.isConnected) return "stopped";
       const current = find();
       return current && pinpointAttached(current);
     },
-    { root: form, timeout: 15000 },
+    canProceed,
+    {
+      root: form,
+      timeout: 15000,
+      start: () => jobsUploadResume(profile.resumeData, find),
+    },
   );
-  if (ready !== true) return failed;
 }
 async function pinpointFillApplication(
   profile,
@@ -117,56 +116,66 @@ async function pinpointFillApplication(
   form = document,
 ) {
   const person = profileFields(profile);
-  const pending = await pinpointResume(profile, canProceed, form);
+  const pending = await JobsFormPipeline.section(
+    "resume",
+    () => pinpointResume(profile, canProceed, form),
+    { canProceed },
+  );
   if (pending || !canProceed()) return pending;
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
+
   const address = profile.addressData;
   const geo = addressFields(address);
-  await section(`contact`, () =>
-    JobsFormPipeline.bind([
-      person.firstName(`#application_form_application_first_name`),
-      person.lastName(`#application_form_application_last_name`),
-      person.email(`#application_form_application_email`),
-      person.phone(`#application_form_application_phone`),
-      geo.country(
-        () =>
-          form
-            .querySelector('[id="application_form[application][country]"]')
-            ?.closest(".react-select__control") ||
-          jobsFindXPath(
-            "//label[contains(text(), 'Country')]/following-sibling::div",
+
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`#application_form_application_first_name`),
+          person.lastName(`#application_form_application_last_name`),
+          person.email(`#application_form_application_email`),
+          person.phone(`#application_form_application_phone`),
+          geo.country(
+            () =>
+              form
+                .querySelector('[id="application_form[application][country]"]')
+                ?.closest(".react-select__control") ||
+              jobsFindXPath(
+                "//label[contains(text(), 'Country')]/following-sibling::div",
+              ),
           ),
-      ),
-      {
-        name: "address",
-        find: `#address1`,
-        answer:
-          address.line1 &&
-          `${address.line1}${address.line2 ? ` ${address.line2}` : ``}`,
-      },
-      geo.city(
-        `//label[contains(text(), 'City') or contains(text(), 'Town')]/following-sibling::input`,
-      ),
-      geo.state(
-        () =>
-          form
-            .querySelector('[id="application_form[application][town]"]')
-            ?.closest(".react-select__control") ||
-          jobsFindXPath(
-            "//label[contains(text(), 'State')]/following-sibling::div",
+          {
+            name: "address",
+            find: `#address1`,
+            answer:
+              address.line1 &&
+              `${address.line1}${address.line2 ? ` ${address.line2}` : ``}`,
+          },
+          geo.city(
+            `//label[contains(text(), 'City') or contains(text(), 'Town')]/following-sibling::input`,
           ),
-      ),
-      geo.postalCode(`#postcode`),
-      person.linkedin(`#application_form_application_linkedin_url`),
-    ]),
+          geo.state(
+            () =>
+              form
+                .querySelector('[id="application_form[application][town]"]')
+                ?.closest(".react-select__control") ||
+              jobsFindXPath(
+                "//label[contains(text(), 'State')]/following-sibling::div",
+              ),
+          ),
+          geo.postalCode(`#postcode`),
+          person.linkedin(`#application_form_application_linkedin_url`),
+        ]),
+      disclosures: () => pinpointFillDisclosures(profile.employmentData),
+      consent: () =>
+        JobsFormPipeline.bind([
+          consentField(
+            "process-information",
+            `#application_process_information`,
+          ),
+        ]),
+    },
+    canProceed,
   );
-  await section(`disclosures`, () =>
-    pinpointFillDisclosures(profile.employmentData),
-  );
-  await JobsFormPipeline.bind([
-    consentField("process-information", `#application_process_information`),
-  ]);
 }
 async function pinpointFillDisclosures(employment) {
   const disclose = disclosureFields(employment);

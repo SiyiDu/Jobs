@@ -30,6 +30,12 @@ Chrome 通过[启动脚本](../src/startup/)在隔离环境加载 [content.js](e
 
 纯模块直接导出可用的函数和对象。需要页面、用户授权、事件监听或后台会话的模块在相应入口启动，保留文档取消和重复注册保护。测试优先直接导入模块。需要独立窗口或后台上下文时，[测试夹具](../tests/helpers/fixture.mjs) 用现有 esbuild 在内存中解析源码导入，每个上下文单独执行。只声明用例调用的入口、启动操作和需要替换的接口。
 
+## 中断与继续
+
+- [页面入口](content/shell.js)在适配器启动前重试临时连接错误。进入适配器后，[Profile 读取器](content/shared/profiles.js)只重试中断的读取。申请、页面或 Profile 版本变化时，旧操作停止。
+- 多步表单可用 [runFormStep](content/shared/step-watcher.js) 校验当前步骤。首次运行和已绑定的 `resume` 都调用同一个 `fill`。用 `JobsFormPipeline.sections` 按网站顺序列出步骤。返回 `hold` 会停止后续步骤，需审核的编辑器可用 `continueFill` 先完成保存。未绑定适配器的 `recover` 只读。侧栏只接收约定好的步骤名、状态和计数。
+- 用 [loginForm](content/shared/account-fields.js) 组织登录字段，用 [confirmResume](../src/custom/upload-completion.js) 等待网站确认简历。恢复时先读已有条目、文件和网站保存状态。原表单上的 `data-jobs-navigation` 用于阻止重复点击，回执仍需网站证据。
+
 ## State ownership
 
 - [Field ledgers](../src/custom/field-ledger.js) own decisions and takeover. The pipeline owns writes. Review and [diagnostic inventory](../src/custom/diagnostic-fields.js) read the same ledger. The inventory owns scan roots, grouped controls and element replacement tracking.

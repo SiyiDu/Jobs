@@ -237,12 +237,23 @@ export function initializeControlContent() {
           throw Error("本页 Profile 已改变");
         const scope = root();
         const previousId = scope?.getAttribute("data-jobs-profile-id");
-        if (options.jobsRecovery && previousId && previousId !== after.data.id)
-          throw Error("恢复页面的 Profile 不一致，请核对已有填写内容");
+        const previousVersion = scope?.getAttribute(
+          "data-jobs-profile-version",
+        );
+        const version = after.data.lastSync || after.data.revision || null;
+        if (
+          options.jobsRecovery &&
+          ((previousId && previousId !== after.data.id) ||
+            (previousVersion && previousVersion !== String(version)))
+        )
+          throw Error("恢复页面的 Profile 已改变，请核对已有填写内容");
         scope?.setAttribute("data-jobs-profile-id", after.data.id);
+        if (version)
+          scope?.setAttribute("data-jobs-profile-version", String(version));
+        else scope?.removeAttribute("data-jobs-profile-version");
         session.profile = current;
         session.profileId = after.data.id;
-        profileVersion = after.data.lastSync || after.data.revision || null;
+        profileVersion = version;
         return session.profile;
       } catch (error) {
         if (/Profile|资料/.test(error.message || ""))
@@ -265,8 +276,7 @@ export function initializeControlContent() {
     session.pipelineOptions = JobsAutomatic
       ? JobsAutomatic.observe(wrapped)
       : wrapped;
-    // Reattach the adapter's step/receipt observers in both modes. The first
-    // recovered run preserves the current form instead of replaying its fill.
+    // Reattach the same step and receipt observers on first entry and resume.
     return script(session.pipelineOptions);
   }
   chrome.runtime.onMessage.addListener((message, sender, reply) => {

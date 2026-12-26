@@ -1,6 +1,8 @@
+import { confirmResume } from "../../../src/custom/upload-completion.js";
 import {
   accountCredentials,
   accountFields,
+  loginForm,
   registrationFields,
 } from "../shared/account-fields.js";
 import {
@@ -47,19 +49,7 @@ const registrationNotificationIds = [
   "fbclc_campaignEmailEnabled",
 ];
 
-async function successfactorsFillLogin(
-  accountSettings,
-  canProceed = () => true,
-  onFields = undefined,
-  writeOptions = {},
-) {
-  const loginFields = accountFields(accountSettings);
-
-  return jobsFillAccount(
-    [loginFields.email(`#username`), loginFields.password(`#password`)],
-    { canProceed, onFields, ...writeOptions },
-  );
-}
+const successfactorsFillLogin = loginForm("#username", "#password");
 async function successfactorsFillRegistration(
   profile,
   accountSettings,
@@ -141,7 +131,8 @@ const successfactorsRegistrationConsent = {
       privacyReceipt(root) === receipt &&
       root.querySelector(privacyTrigger) === trigger &&
       country() === residence;
-    const recorded = () => !!receipt.value.trim() && !activePrivacyDialogs().length;
+    const recorded = () =>
+      !!receipt.value.trim() && !activePrivacyDialogs().length;
     if (!live()) return;
     if (receipt.value.trim()) return recorded();
     if (
@@ -212,153 +203,152 @@ function successfactorsDate(container) {
   return `${container}/div[contains(@id, 'datepicker')]//ui5-date-picker-xweb-calendar-widget`;
 }
 async function successfactorsFillApplication(profile, canProceed = () => true) {
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  const resume = await section(`resume`, () =>
-    successfactorsUploadResume(profile.resumeData, canProceed),
-  );
-  await section(`personal`, () =>
-    successfactorsFillPersonalInformation(profile),
-  );
   const field = (row, caption) =>
     `${row}//label[${caption}]/following-sibling::div[@class='fieldComponentInput']`;
+
   const lower = jobsLowercaseXPath(`.`),
     answers = JobsProfileAnswers,
     iso = (date) => date && jobsFormatProfileMonth(date, `yyyy-MM-dd`);
-  const employment = await section(`employment`, () =>
-    successfactorsAddRows(
-      `(contains(${jobsLowercaseXPath(`span/text()`)}, 'work') or contains(${jobsLowercaseXPath(`span/text()`)}, 'employment')) and not(contains(${jobsLowercaseXPath(`span/text()`)}, 'within'))`,
-      profile.jobData,
-      (entry, row) => {
-        const recordFields = historyFields(entry);
-        return [
-          recordFields.company(
-            successfactorsText(
-              field(row, `contains(., 'Company') or contains(., 'Employer')`),
-            ),
-          ),
-          recordFields.title(
-            successfactorsText(
-              field(row, `contains(., 'Title') or contains(., 'Position')`),
-            ),
-          ),
-          recordFields.location(
-            successfactorsText(
-              field(row, `contains(., 'Location') or contains(., 'City')`),
-            ),
-          ),
-          {
-            name: "start",
-            find: successfactorsDate(
-              field(
-                row,
-                `contains(., 'Begin') or contains(., 'From') or contains(., 'Start Date')`,
+  return JobsFormPipeline.sections(
+    {
+      resume: () => successfactorsUploadResume(profile.resumeData, canProceed),
+      personal: () => successfactorsFillPersonalInformation(profile),
+      employment: () =>
+        successfactorsAddRows(
+          `(contains(${jobsLowercaseXPath(`span/text()`)}, 'work') or contains(${jobsLowercaseXPath(`span/text()`)}, 'employment')) and not(contains(${jobsLowercaseXPath(`span/text()`)}, 'within'))`,
+          profile.jobData,
+          (entry, row) => {
+            const recordFields = historyFields(entry);
+            return [
+              recordFields.company(
+                successfactorsText(
+                  field(
+                    row,
+                    `contains(., 'Company') or contains(., 'Employer')`,
+                  ),
+                ),
               ),
-            ),
-            answer: iso(entry.startDate),
+              recordFields.title(
+                successfactorsText(
+                  field(row, `contains(., 'Title') or contains(., 'Position')`),
+                ),
+              ),
+              recordFields.location(
+                successfactorsText(
+                  field(row, `contains(., 'Location') or contains(., 'City')`),
+                ),
+              ),
+              {
+                name: "start",
+                find: successfactorsDate(
+                  field(
+                    row,
+                    `contains(., 'Begin') or contains(., 'From') or contains(., 'Start Date')`,
+                  ),
+                ),
+                answer: iso(entry.startDate),
+              },
+              {
+                name: "end",
+                find: successfactorsDate(field(row, `contains(., 'End')`)),
+                answer: entry.currentlyWorkHere
+                  ? undefined
+                  : iso(entry.endDate),
+              },
+            ];
           },
-          {
-            name: "end",
-            find: successfactorsDate(field(row, `contains(., 'End')`)),
-            answer: entry.currentlyWorkHere ? undefined : iso(entry.endDate),
+          { company: "company", jobTitle: "title" },
+          canProceed,
+        ),
+      education: () =>
+        successfactorsAddRows(
+          `contains(${jobsLowercaseXPath(`span/text()`)}, 'education')`,
+          profile.educationData,
+          (entry, row) => {
+            const recordFields = historyFields(entry);
+            return [
+              // One decision over the complete paged list.
+              recordFields.degreeOption(
+                successfactorsList(field(row, `contains(., 'Degree')`)),
+              ),
+              recordFields.school(
+                successfactorsText(
+                  field(
+                    row,
+                    `contains(${lower}, 'institution') or contains(${lower}, 'school') or contains(${lower}, 'university')`,
+                  ),
+                ),
+              ),
+              recordFields.majorOption(
+                successfactorsList(
+                  field(
+                    row,
+                    `contains(${lower}, 'major') or contains(${lower}, 'program') or contains(${lower}, 'study')`,
+                  ),
+                ),
+              ),
+              recordFields.gpa(
+                successfactorsText(field(row, `contains(., 'GPA')`)),
+              ),
+              {
+                name: "start",
+                find: successfactorsDate(
+                  field(
+                    row,
+                    `contains(., 'Begin') or contains(., 'From') or contains(., 'Start Date')`,
+                  ),
+                ),
+                answer: iso(entry.startDate),
+              },
+              {
+                name: "end",
+                find: successfactorsDate(
+                  field(row, `contains(., 'End') or contains(., 'Graduation')`),
+                ),
+                answer: iso(entry.graduationDate || entry.endDate),
+              },
+              {
+                name: "graduation-year",
+                find: successfactorsList(
+                  field(row, `contains(., 'Graduation Year')`),
+                ),
+                answer:
+                  entry.endDate &&
+                  answers.literalSpec(
+                    "known-answer",
+                    jobsFormatProfileMonth(entry.endDate, `yyyy`),
+                  ),
+              },
+            ];
           },
-        ];
-      },
-      { company: "company", jobTitle: "title" },
-      canProceed,
-    ),
-  );
-  const education = await section(`education`, () =>
-    successfactorsAddRows(
-      `contains(${jobsLowercaseXPath(`span/text()`)}, 'education')`,
-      profile.educationData,
-      (entry, row) => {
-        const recordFields = historyFields(entry);
-        return [
-          // One decision over the complete paged list.
-          recordFields.degreeOption(
-            successfactorsList(field(row, `contains(., 'Degree')`)),
-          ),
-          recordFields.school(
-            successfactorsText(
-              field(
-                row,
-                `contains(${lower}, 'institution') or contains(${lower}, 'school') or contains(${lower}, 'university')`,
+          { school: "school", fieldOfStudy: "major" },
+          canProceed,
+        ),
+      languages: () =>
+        successfactorsAddRows(
+          `contains(span/text(), 'Language')`,
+          profile.languageData,
+          (entry, row) => {
+            const recordFields = historyFields(entry);
+            return [
+              recordFields.language(
+                successfactorsList(field(row, `contains(., 'Language')`)),
               ),
-            ),
-          ),
-          recordFields.majorOption(
-            successfactorsList(
-              field(
-                row,
-                `contains(${lower}, 'major') or contains(${lower}, 'program') or contains(${lower}, 'study')`,
+              ...[`Speaking`, `Reading`, `Writing`, `Fluency`, `Level`].map(
+                (skill) =>
+                  recordFields.languageLevel(
+                    field(row, `contains(${lower}, '${skill.toLowerCase()}')`),
+                    { name: skill.toLowerCase() },
+                  ),
               ),
-            ),
-          ),
-          recordFields.gpa(
-            successfactorsText(field(row, `contains(., 'GPA')`)),
-          ),
-          {
-            name: "start",
-            find: successfactorsDate(
-              field(
-                row,
-                `contains(., 'Begin') or contains(., 'From') or contains(., 'Start Date')`,
-              ),
-            ),
-            answer: iso(entry.startDate),
+            ];
           },
-          {
-            name: "end",
-            find: successfactorsDate(
-              field(row, `contains(., 'End') or contains(., 'Graduation')`),
-            ),
-            answer: iso(entry.graduationDate || entry.endDate),
-          },
-          {
-            name: "graduation-year",
-            find: successfactorsList(
-              field(row, `contains(., 'Graduation Year')`),
-            ),
-            answer:
-              entry.endDate &&
-              answers.literalSpec(
-                "known-answer",
-                jobsFormatProfileMonth(entry.endDate, `yyyy`),
-              ),
-          },
-        ];
-      },
-      { school: "school", fieldOfStudy: "major" },
-      canProceed,
-    ),
-  );
-  const languages = await section(`languages`, () =>
-    successfactorsAddRows(
-      `contains(span/text(), 'Language')`,
-      profile.languageData,
-      (entry, row) => {
-        const recordFields = historyFields(entry);
-        return [
-          recordFields.language(
-            successfactorsList(field(row, `contains(., 'Language')`)),
-          ),
-          ...[`Speaking`, `Reading`, `Writing`, `Fluency`, `Level`].map(
-            (skill) =>
-              recordFields.languageLevel(
-                field(row, `contains(${lower}, '${skill.toLowerCase()}')`),
-                { name: skill.toLowerCase() },
-              ),
-          ),
-        ];
-      },
-      { language: "language" },
-      canProceed,
-    ),
-  );
-  await section(`questions`, () => successfactorsFillJobQuestions(profile));
-  return [resume, employment, education, languages].find(
-    (result) => result?.hold,
+          { language: "language" },
+          canProceed,
+        ),
+      questions: () => successfactorsFillJobQuestions(profile),
+    },
+    canProceed,
   );
 }
 async function successfactorsUploadResume(resume, canProceed = () => true) {
@@ -406,11 +396,9 @@ async function successfactorsUploadResume(resume, canProceed = () => true) {
     );
   }
   if (!input?.isConnected || !live()) return review;
-  await jobsUploadResume(resume, () => input);
-  const result = await JobsDOMWait.until(() => !live() || accepted(), {
-    timeout: 30000,
+  return confirmResume(input, accepted, live, {
+    start: () => jobsUploadResume(resume, () => input),
   });
-  return result && live() ? undefined : review;
 }
 async function successfactorsFillPersonalInformation(profile) {
   const person = profileFields(profile);
@@ -587,13 +575,7 @@ async function successfactorsRunApplication({
         find: 'form:has(#username) button,form:has(#username) [role="button"],form:has(#username) input[type="submit"]',
         name: "Sign In",
       },
-      fill: (canProceed, onFields, writeOptions) =>
-        successfactorsFillLogin(
-          accountSettings,
-          canProceed,
-          onFields,
-          writeOptions,
-        ),
+      fill: successfactorsFillLogin.bind(null, accountSettings),
       settings: autofillSettings,
       report: setMessage,
       ctx: context,

@@ -29,21 +29,13 @@ async function within(context, fill) {
   });
   await before;
   active = { ...context };
-  const unbind = pageLifetime.bindFill(() => context.canProceed?.());
+  const unbind = pageLifetime.bindFill(
+    () => !active?.sectionHold && context.canProceed?.() !== false,
+  );
   try {
     const result = await fill();
-    // A caller may continue with other sections, but must not discard a
-    // history hold or let the supplemental pass guess which record to edit.
-    if (
-      !active.historyHold ||
-      result?.waitForAttachment ||
-      result?.continueFill
-    )
-      return result;
-    return {
-      ...(result?.hold ? result : active.historyHold),
-      stopForHistory: true,
-    };
+    // An ignored section result must never turn into permission to navigate.
+    return active.sectionHold || result;
   } finally {
     unbind();
     active = null;
@@ -537,6 +529,7 @@ async function bind(
   bindings,
   {
     canProceed = active?.canProceed || (() => true),
+    preserve = false,
     onWrite = undefined,
     beforeBinding = undefined,
   } = {},
@@ -595,6 +588,28 @@ async function bind(
       results.push(null);
       continue;
     }
+    // No fresh ownership evidence survives a reload. Keep populated controls
+    // and outstanding review cards even if a binding normally replaces them.
+    const restoring = (preserve || active?.resume) && !binding.repairInvalid;
+    if (restoring) {
+      const reader = active
+        ? (active.reader ??= JobsControlFields.create(
+            document,
+            () => active?.root || document,
+          ))
+        : JobsControlFields.create(document);
+      const row = reader.field(node);
+      if (
+        row?.public.filled ||
+        row?.public.commitState === "unconfirmed" ||
+        node.matches?.("[data-jobs-ai-review],[data-jobs-review-pending]") ||
+        (!row && (node.checked || node.value?.trim?.()))
+      ) {
+        note("auto_binding_preserved_existing", node, binding.name);
+        results.push(null);
+        continue;
+      }
+    }
     const answer =
       binding.answers ||
       (typeof binding.answer === "function"
@@ -618,7 +633,7 @@ async function bind(
         : { specs: binding.answers || [answer] },
       {
         decider: "binding:" + binding.name,
-        replace: binding.replace === true,
+        replace: !restoring && binding.replace === true,
         canProceed,
       },
     );
@@ -665,36 +680,87 @@ async function bind(
   }
   return results;
 }
-// One adapter section (contact, history, disclosures...). A failing section
-// is recorded and the fill continues; the step's final readiness check, not
-// the section, decides whether it may navigate. A replaced page still stops.
+function reportSection(name, state, count = undefined) {
+  active?.onSection?.(name, state, count);
+}
+// A caller may use the result to continue an editor. A dropped hold must
+// still reach the owning run, even for an optional, collapsed section.
 async function section(
   name,
   run,
   { canProceed = /** @type {() => boolean} */ (() => true) } = {},
 ) {
-  const history = ["employment", "experience", "education"].includes(name);
+  const history = {
+    employment: "experience",
+    experience: "experience",
+    education: "education",
+    "education-history": "education",
+    languages: "languages",
+    skills: "skills",
+  }[name];
+  if (active?.sectionHold) return active.sectionHold;
+  if (!JobsPageActions.live(canProceed)) return;
+  const previous = active?.section;
+  if (active) active.section = name;
+  reportSection(name, "running");
+  note("auto_section_started", null, name);
   const remember = (result) => {
-    if (active && history && result?.hold && !result.continueFill)
-      active.historyHold ??= {
-        ...result,
-        historySection: name === "employment" ? "experience" : name,
-      };
-    return result;
+    reportSection(
+      name,
+      result?.hold || result?.continueFill
+        ? "held"
+        : result === false
+          ? "skipped"
+          : "checked",
+    );
+    if (!result?.hold || result.continueFill) return result;
+    const held = { ...result, stopForSection: true };
+    if (history) held.historySection ??= history;
+    if (name === "resume") held.waitForAttachment = true;
+    if (active) active.sectionHold ??= held;
+    return held;
   };
   try {
-    return remember(await run());
+    const result = await run();
+    if (!JobsPageActions.live(canProceed)) return;
+    note(
+      result?.hold ? "auto_section_held" : "auto_section_finished",
+      null,
+      name,
+    );
+    return remember(result);
   } catch (error) {
     if (!JobsPageActions.live(canProceed)) throw error;
-    note(
-      "auto_section_failed",
-      null,
-      name + ": " + String(error?.message || error).slice(0, 120),
+    note("auto_section_failed", null, name);
+    return remember(
+      history
+        ? { hold: "Review existing history rows", manualReview: true }
+        : name === "resume"
+          ? { hold: "resume_upload_unconfirmed", waitForAttachment: true }
+          : { hold: "Section filling stopped", manualReview: true },
     );
-    if (history)
-      remember({ hold: "Review existing history rows", manualReview: true });
-    return null;
+  } finally {
+    if (active) active.section = previous;
   }
+}
+// Sections run in site order. Never continue a parser, editor or a replaced
+// application by running the next callback against whatever is now visible.
+async function sections(steps, canProceed = () => true) {
+  const pending = Object.entries(steps).filter(([, run]) => run);
+  for (const [name] of pending) reportSection(name, "waiting");
+  async function advance(live) {
+    while (pending.length && JobsPageActions.live(live)) {
+      const [name, run] = pending.shift();
+      const result = await section(name, () => run(live), { canProceed: live });
+      if (result?.continueFill) {
+        // The same editor must finish after review, before any later steps.
+        pending.unshift([name, result.continueFill]);
+        return { ...result, continueFill: advance };
+      }
+      if (result?.hold) return result;
+    }
+  }
+  return advance(canProceed);
 }
 // A step is ready when its fields stop changing: the same controls for a
 // short quiet interval. Replaces fixed delays; bounded, never an error.
@@ -770,6 +836,12 @@ export const JobsFormPipeline = Object.freeze({
   held,
   quiet,
   section,
+  sections,
+  reportSection,
+  progress(done, total) {
+    if (active?.section)
+      reportSection(active.section, "running", { done, total });
+  },
   within,
   ledger,
 });

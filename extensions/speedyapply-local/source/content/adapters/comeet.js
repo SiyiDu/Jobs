@@ -20,20 +20,28 @@ function comeetRunApplication(options) {
     fill: comeetFillApplication,
   });
 }
-async function comeetFillApplication(profile) {
+async function comeetFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
-  await JobsFormPipeline.bind([
-    person.firstName(`#inputFirstName`),
-    person.lastName(`#inputLastName`),
-    person.email(`#inputEmail`),
-    person.phone(`#inputTel`),
-    person.website(`#inputLink`),
-    person.linkedin(`#linkedin`),
-  ]);
-  profile.resumeData?.resumeBase64 &&
-    jobsUploadResume(profile.resumeData, `#cv`);
-  await comeetFillDisclosures(profile.employmentData);
-  await JobsFormPipeline.bind([consentField("gdpr-consent", `#gdprConsent`)]);
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`#inputFirstName`),
+          person.lastName(`#inputLastName`),
+          person.email(`#inputEmail`),
+          person.phone(`#inputTel`),
+          person.website(`#inputLink`),
+          person.linkedin(`#linkedin`),
+        ]),
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        jobsUploadResume(profile.resumeData, `#cv`),
+      disclosures: () => comeetFillDisclosures(profile.employmentData),
+      consent: () =>
+        JobsFormPipeline.bind([consentField("gdpr-consent", `#gdprConsent`)]),
+    },
+    canProceed,
+  );
 }
 async function comeetFillDisclosures(employment) {
   const disclose = disclosureFields(employment);

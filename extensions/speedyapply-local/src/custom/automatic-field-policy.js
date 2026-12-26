@@ -19,10 +19,12 @@ const retainedFailurePhases = new Set([
 ]);
 const retainFailure = (run) =>
   submissionStopPhases.has(run?.phase) ||
-  // A passive field scan cannot verify a collapsed history record.
+  // A passive field scan cannot verify a stopped section or an upload.
   ((retainedFailurePhases.has(run?.phase) ||
     (run?.phase === "complete-manually" &&
-      run.phaseMetadata?.reason?.startsWith("history_"))) &&
+      /^(history_|resume_review$|section_stopped$)/.test(
+        run.phaseMetadata?.reason || "",
+      ))) &&
     run.controller?.signal.reason !== "manual_navigation");
 const readyBefore = new Map([
   ["submit", "ready-submit"],

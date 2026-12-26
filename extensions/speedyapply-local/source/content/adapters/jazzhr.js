@@ -1,3 +1,7 @@
+import {
+  confirmResume,
+  resumePending,
+} from "../../../src/custom/upload-completion.js";
 import { runSinglePage } from "../shared/single-page.js";
 import {
   profileFields,
@@ -34,55 +38,69 @@ async function jazzhrFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
   const geo = addressFields(profile.addressData),
     school = JobsProfileAnswers.highestEducation(profile.educationData)?.school;
-  await JobsFormPipeline.bind([
-    person.firstName(`#resumator-firstname-value`),
-    person.lastName(`#resumator-lastname-value`),
-    person.email(`#resumator-email-value`),
-    person.phone(`#resumator-phone-value`),
-    geo.street(`#resumator-address-value`),
-    geo.city(`#resumator-city-value`),
-    geo.stateText(`#resumator-state-value`, { name: "state" }),
-    geo.postalCode(`#resumator-postal-value`),
-    person.linkedin(`#resumator-linkedin-value`),
-    { name: "college", find: `#resumator-college-value`, answer: school },
+  return JobsFormPipeline.sections(
     {
-      name: "languages",
-      find: `#resumator-languages-value`,
-      answer: profile.languageData
-        .filter((entry) => entry.fluent)
-        .map((entry) => entry.language)
-        .join(`, `),
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`#resumator-firstname-value`),
+          person.lastName(`#resumator-lastname-value`),
+          person.email(`#resumator-email-value`),
+          person.phone(`#resumator-phone-value`),
+          geo.street(`#resumator-address-value`),
+          geo.city(`#resumator-city-value`),
+          geo.stateText(`#resumator-state-value`, { name: "state" }),
+          geo.postalCode(`#resumator-postal-value`),
+          person.linkedin(`#resumator-linkedin-value`),
+          { name: "college", find: `#resumator-college-value`, answer: school },
+          {
+            name: "languages",
+            find: `#resumator-languages-value`,
+            answer: profile.languageData
+              .filter((entry) => entry.fluent)
+              .map((entry) => entry.language)
+              .join(`, `),
+          },
+        ]),
+      disclosures: () => jazzhrFillDisclosures(profile.employmentData),
+      resume:
+        profile.resumeData?.resumeBase64 &&
+        (async () => {
+          if (!JobsPageActions.live(canProceed)) return null;
+          // Switch from pasted text before assigning a file: switching modes can
+          // clear/recreate the file input and install its upload listener.
+          const picker = /** @type {HTMLInputElement|null} */ (
+            document.querySelector('#resumator-resume-value[type="file"]')
+          );
+          if (!picker?.files?.length) jobsClick(`#resumator-choose-upload`);
+          const input = await JobsDOMWait.until(
+            () =>
+              !JobsPageActions.live(canProceed)
+                ? { cancelled: true }
+                : document.querySelector(
+                    '#resumator-resume-value[type="file"]',
+                  ),
+            { timeout: 3000 },
+          );
+          if (input?.cancelled) return null;
+          if (!input) return resumePending;
+          return confirmResume(
+            input,
+            () =>
+              input.isConnected &&
+              input.files?.length === 1 &&
+              input.files[0].name === profile.resumeData.fileName &&
+              !input.validity?.valueMissing,
+            canProceed,
+            {
+              timeout: 3000,
+              start: () =>
+                jobsUploadResume(profile.resumeData, `#resumator-resume-value`),
+            },
+          );
+        }),
     },
-  ]);
-  await jazzhrFillDisclosures(profile.employmentData);
-  if (profile.resumeData?.resumeBase64) {
-    if (!JobsPageActions.live(canProceed)) return null;
-    // Switch from pasted text before assigning a file: switching modes can
-    // clear/recreate the file input and install its upload listener.
-    jobsClick(`#resumator-choose-upload`);
-    const input = await JobsDOMWait.until(
-      () =>
-        !JobsPageActions.live(canProceed)
-          ? { cancelled: true }
-          : document.querySelector('#resumator-resume-value[type="file"]'),
-      { timeout: 3000 },
-    );
-    if (input?.cancelled) return null;
-    if (!input) return { hold: "resume_upload_unconfirmed" };
-    if (!input.files?.length)
-      jobsUploadResume(profile.resumeData, `#resumator-resume-value`);
-    const accepted = await JobsDOMWait.until(
-      () =>
-        !JobsPageActions.live(canProceed)
-          ? { cancelled: true }
-          : input.isConnected &&
-            input.files?.length &&
-            input.files[0].name === profile.resumeData.fileName &&
-            !input.validity?.valueMissing,
-      { timeout: 3000 },
-    );
-    return accepted ? null : { hold: "resume_upload_unconfirmed" };
-  }
+    canProceed,
+  );
 }
 async function jazzhrFillDisclosures(employment) {
   const disclose = disclosureFields(employment);

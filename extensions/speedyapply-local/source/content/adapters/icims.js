@@ -1,3 +1,7 @@
+import {
+  confirmResume,
+  resumePending,
+} from "../../../src/custom/upload-completion.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import { accountCredentials, accountFields } from "../shared/account-fields.js";
 import {
@@ -76,15 +80,16 @@ function icimsDateBindings(name, date, field) {
 async function icimsFillCandidateProfile(profile, canProceed = () => true) {
   const upload = await icimsPrepareResume(profile.resumeData, canProceed);
   if (upload?.hold || !JobsPageActions.live(canProceed)) return upload;
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  await section(`contact`, () => icimsFillContact(profile));
-  await section(`address`, () => icimsFillAddress(profile.addressData));
-  await section(`education`, () =>
-    icimsFillEducationHistory(profile.educationData, canProceed),
-  );
-  await section(`employment`, () =>
-    icimsFillEmploymentHistory(profile.jobData, canProceed),
+
+  return JobsFormPipeline.sections(
+    {
+      contact: () => icimsFillContact(profile),
+      address: () => icimsFillAddress(profile.addressData),
+      education: () =>
+        icimsFillEducationHistory(profile.educationData, canProceed),
+      employment: () => icimsFillEmploymentHistory(profile.jobData, canProceed),
+    },
+    canProceed,
   );
 }
 // A local selection stays in the form until Submit Profile; its hidden
@@ -115,18 +120,14 @@ async function icimsPrepareResume(resume, canProceed) {
       ? label.split(/[\\/]/).at(-1) === file.files[0].name
       : !!saved?.value?.trim();
   };
-  if (!JobsPageActions.live(canProceed) || ready()) return null;
-  // Preserve an existing selection, including an upload still being processed.
-  if (!input?.files?.length && !loading()) {
-    if (!input || !resume?.resumeBase64)
-      return { hold: "resume_upload_unconfirmed" };
-    jobsUploadResume(resume, `input[id="${prefix}_File"][type="file"]`);
-  }
-  const result = await JobsDOMWait.until(
-    () => (!JobsPageActions.live(canProceed) ? { cancelled: true } : ready()),
-    { timeout: 30000, interval: 250 },
-  );
-  return result ? null : { hold: "resume_upload_unconfirmed" };
+  if (ready()) return null;
+  if (!input?.files?.length && !loading() && (!input || !resume?.resumeBase64))
+    return resumePending;
+  return confirmResume(input, ready, canProceed, {
+    pending: loading(),
+    start: () =>
+      jobsUploadResume(resume, `input[id="${prefix}_File"][type="file"]`),
+  });
 }
 async function icimsFillEducationHistory(
   educationEntries,

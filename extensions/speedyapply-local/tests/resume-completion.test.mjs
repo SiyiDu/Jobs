@@ -117,3 +117,50 @@ test("Greenhouse waits for an already named pending upload without uploading it 
   assert.equal(await w.greenhouseUploadResume(resume), null);
   assert.equal(finished, true);
 });
+for (const [platform, html] of [
+  ["workday", slot],
+  [
+    "greenhouse",
+    '<div aria-labelledby="upload-label-resume"><input name="resume" type="file"></div>',
+  ],
+]) {
+  test(
+    platform +
+      " waits for the site's receipt after reconnect, even before a file label appears",
+    async (t) => {
+      const w = fixture(t, html);
+      const selected = w.document.querySelector("input");
+      Object.defineProperty(selected, "files", {
+        value: [new w.File(["x"], resume.fileName)],
+      });
+      w.jobsUploadResume = () =>
+        assert.fail("must not dispatch a second upload");
+      const upload = w[platform + "UploadResume"](resume);
+      w.setTimeout(
+        () =>
+          selected.parentNode.insertAdjacentHTML(
+            "beforeend",
+            platform === "workday"
+              ? item.replace(
+                  "</div>",
+                  '<button data-automation-id="delete-file">Delete</button></div>',
+                )
+              : '<div class="file-upload__filename">fixture.pdf</div>',
+          ),
+        25,
+      );
+      assert.equal(await upload, null);
+    },
+  );
+}
+test("a busy Greenhouse picker without a receipt holds instead of replacing the upload", async (t) => {
+  const w = fixture(
+    t,
+    '<div aria-labelledby="upload-label-resume" aria-busy="true"><input name="resume" type="file"></div>',
+  );
+  w.jobsUploadResume = () => assert.fail("duplicate upload");
+  assert.equal(
+    (await w.greenhouseUploadResume(resume)).hold,
+    "resume_upload_unconfirmed",
+  );
+});

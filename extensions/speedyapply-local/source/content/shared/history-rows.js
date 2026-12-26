@@ -91,10 +91,12 @@ export async function fillHistoryRows({
       .toLowerCase()
       .replace(/\s+/g, " ");
   const same = (key, value, entry) =>
-    normalize(entry[key]) === normalize(value) ||
-    (key === "school" &&
-      !!entry.school &&
-      JobsProfileAnswers.schoolMatches(value, entry.school));
+    key === "url"
+      ? entry[key]?.trim() === value.trim()
+      : normalize(entry[key]) === normalize(value) ||
+        (key === "school" &&
+          !!entry.school &&
+          JobsProfileAnswers.schoolMatches(value, entry.school));
   const matches = (parts, entry) =>
     parts.every(([key, value]) => same(key, value, entry));
   const partsOf = (row) =>
@@ -129,6 +131,9 @@ export async function fillHistoryRows({
       claims.set(possible[0], row);
     else for (const entry of possible) ambiguous.add(entry);
   }
+  let verified = 0;
+  if (claims.size || ambiguous.size || unidentified)
+    JobsFormPipeline.progress?.(verified, entries.length);
   for (const entry of entries) {
     if (!JobsPageActions.live(canProceed)) return review;
     if (ambiguous.has(entry)) continue;
@@ -177,11 +182,21 @@ export async function fillHistoryRows({
       known = after;
       return true;
     };
+    const attempted = new Set();
     await JobsFormPipeline.bind(bindings(entry, row), {
       canProceed: stillThisRow,
+      preserve: !!claimed,
       beforeBinding: identityIntact,
+      onWrite(field) {
+        if (field.historyKey) attempted.add(field.historyKey);
+      },
     });
     if (!stillThisRow() || !identityIntact()) return review;
+    // A GPA-only slot has no identity to prove. A school or employer that
+    // the site rejected, however, must not count as a reconciled entry.
+    if ([...attempted].some((key) => !known.some(([k]) => k === key)))
+      return review;
+    if (known.length) JobsFormPipeline.progress?.(++verified, entries.length);
   }
   return ambiguous.size || unidentified ? review : undefined;
 }

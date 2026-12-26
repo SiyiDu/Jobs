@@ -74,8 +74,7 @@ async function breezyRunApplication({
 }
 async function breezyFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
+
   // A required summary takes the Profile's work history.
   const summary = () =>
     /** @type {HTMLTextAreaElement} */ (
@@ -83,43 +82,44 @@ async function breezyFillApplication(profile, canProceed = () => true) {
     )?.required
       ? document.querySelector(`textarea[name='cSummary']`)
       : null;
-  await section(`contact`, () =>
-    JobsFormPipeline.bind([
-      person.fullName(`input[name='cName']`),
-      person.email(`input[name='cEmail']`),
-      person.phone(`input[name='cPhoneNumber']`),
-      {
-        name: "address",
-        find: `input[name='cAddress']`,
-        answer: breezyFormatAddress(profile.addressData),
-      },
-      {
-        name: "summary",
-        find: summary,
-        answer: (profile.jobData || [])
-          .map(
-            (job) =>
-              [job.jobTitle, job.company].filter(Boolean).join(" at ") +
-              (job.description ? "\n" + job.description : ""),
-          )
-          .filter(Boolean)
-          .join("\n\n"),
-      },
-    ]),
+
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.fullName(`input[name='cName']`),
+          person.email(`input[name='cEmail']`),
+          person.phone(`input[name='cPhoneNumber']`),
+          {
+            name: "address",
+            find: `input[name='cAddress']`,
+            answer: breezyFormatAddress(profile.addressData),
+          },
+          {
+            name: "summary",
+            find: summary,
+            answer: (profile.jobData || [])
+              .map(
+                (job) =>
+                  [job.jobTitle, job.company].filter(Boolean).join(" at ") +
+                  (job.description ? "\n" + job.description : ""),
+              )
+              .filter(Boolean)
+              .join("\n\n"),
+          },
+        ]),
+      employment: () =>
+        breezyFillEmploymentHistory(profile.jobData, canProceed),
+      education: () =>
+        breezyFillEducationHistory(profile.educationData, canProceed),
+      disclosures: () => breezyFillDisclosures(profile.employmentData),
+      consent: () =>
+        JobsFormPipeline.bind([
+          consentField("gdpr-agreement", `input[name='gdprAgreement']`),
+        ]),
+    },
+    canProceed,
   );
-  const employment = await section(`employment`, () =>
-    breezyFillEmploymentHistory(profile.jobData, canProceed),
-  );
-  const education = await section(`education`, () =>
-    breezyFillEducationHistory(profile.educationData, canProceed),
-  );
-  await section(`disclosures`, () =>
-    breezyFillDisclosures(profile.employmentData),
-  );
-  await JobsFormPipeline.bind([
-    consentField("gdpr-agreement", `input[name='gdprAgreement']`),
-  ]);
-  return employment || education;
 }
 async function breezyUploadResume(
   resume,

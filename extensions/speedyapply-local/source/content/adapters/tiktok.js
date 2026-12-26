@@ -1,4 +1,5 @@
-import { accountCredentials, accountFields } from "../shared/account-fields.js";
+import { confirmResume } from "../../../src/custom/upload-completion.js";
+import { accountCredentials, loginForm } from "../shared/account-fields.js";
 import {
   profileFields,
   historyFields,
@@ -11,12 +12,11 @@ import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { jobsAccountStep } from "../shared/application-steps.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
+import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
-  jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForXPathNodes,
@@ -47,13 +47,7 @@ async function tiktokRunApplication({
               ? "reset"
               : "sign-in",
           button: 'button[data-test="signInBtn"]',
-          fill: (canProceed, onFields, writeOptions) =>
-            tiktokFillAccount(
-              accountSettings,
-              canProceed,
-              onFields,
-              writeOptions,
-            ),
+          fill: tiktokFillAccount.bind(null, accountSettings),
           settings: autofillSettings,
           report: setMessage,
           ctx: context,
@@ -79,243 +73,142 @@ async function tiktokRunApplication({
     },
   );
 }
-async function tiktokFillAccount(
-  accountSettings,
-  canProceed = () => true,
-  onFields = undefined,
-  writeOptions = {},
-) {
-  const loginFields = accountFields(accountSettings);
-
-  return jobsFillAccount(
-    [
-      loginFields.email(`input#email`),
-      loginFields.password(`input#password`),
-      { find: `input.atsx-checkbox-input`, topic: "consent" },
-    ],
-    { canProceed, onFields, ...writeOptions },
-  );
-}
+const tiktokFillAccount = loginForm("input#email", "input#password", [
+  { find: "input.atsx-checkbox-input", topic: "consent" },
+]);
 async function tiktokFillApplication(profile, canProceed, form) {
   const person = profileFields(profile);
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
   const uploaded = () =>
     form.querySelector('p[class*="loadedFilename"]')?.textContent.trim();
   const input = form.querySelector("[data-test='uploadResume'] input");
-  let parsedRows;
-  if (profile.resumeData?.resumeBase64 && input && !uploaded()) {
-    const pristine = !form.querySelector(
-      ".formOperate-remove,div[class*='resumeEditForm-item']",
-    );
-    const acknowledged = await section(`resume`, async () => {
-      if (!JobsPageActions.live(canProceed)) return false;
-      if (!(await jobsUploadResume(profile.resumeData, () => input)))
-        return false;
-      return JobsDOMWait.until(
-        () => !JobsPageActions.live(canProceed) || uploaded(),
-        { root: form, timeout: 30000 },
-      );
-    });
-    if (!acknowledged || !JobsPageActions.live(canProceed))
-      return { hold: "resume_upload_unconfirmed" };
-    // Only this upload into an empty draft can own rows for replacement.
-    if (pristine)
-      parsedRows = new Set(form.querySelectorAll(".resumeEditForm-item"));
-  }
-  let entryHold;
-  const add = async (title, entries, bindings) => {
-    const result = await tiktokAddEntries(
-      title,
-      entries,
-      bindings,
-      canProceed,
-      form,
-      parsedRows,
-    );
-    if (result?.hold) entryHold = result;
-  };
-  await section(`contact`, () =>
-    JobsFormPipeline.bind([
-      person.fullName(`#name`),
-      person.phone(`//input[contains(@class, 'phone-input')]`),
-      person.email(`#email`),
-    ]),
-  );
+  const add = (title, entries, bindings) =>
+    tiktokAddEntries(title, entries, bindings, canProceed, form);
   const month = (item, index) =>
     `${item}//div[contains(@class, 'atsx-date-picker')]//div[contains(@class,'atsx-date-picker-period-month-label')][${index}]`;
   const answers = JobsProfileAnswers;
-  await section(`employment`, () =>
-    add(`Work Experience`, profile.jobData, (entry, item) => {
-      const recordFields = historyFields(entry);
-      return [
-        recordFields.company(`${item}//input[contains(@id, 'company')]`, {
-          identity: true,
-        }),
-        recordFields.title(`${item}//input[contains(@id, 'title')]`, {
-          identity: true,
-        }),
-        recordFields.startDate(month(item, 1)),
-        recordFields.endDate(month(item, 2)),
-        recordFields.description(`${item}//textarea[contains(@id, 'desc')]`),
-      ];
-    }),
-  );
-  await section(`education`, () =>
-    add(`Education`, profile.educationData, (entry, item) => {
-      const recordFields = historyFields(entry);
-      return [
-        recordFields.school(`${item}//input[contains(@id, 'school')]`, {
-          identity: true,
-        }),
-        recordFields.degreeOption(`${item}//div[contains(@id, 'degree')]`),
-        recordFields.major(`${item}//input[contains(@id, 'fieldOfStudy')]`, {
-          name: "field-of-study",
-          identity: true,
-        }),
-        recordFields.startDate(month(item, 1)),
-        recordFields.endDate(month(item, 2)),
-      ];
-    }),
-  );
-  await section(`languages`, () =>
-    add(`Language`, profile.languageData, (entry, item) => {
-      const recordFields = historyFields(entry);
-      return [
-        recordFields.language(`${item}//div[contains(@id, 'language')]`),
-        recordFields.languageLevel(
-          `${item}//div[contains(@id, 'proficiency')]`,
-        ),
-      ];
-    }),
-  );
-  const websites = profile.websiteData,
-    links = jobsProfileWebsiteEntries(websites).map((entry) => entry.url);
+  const websites = profile.websiteData;
   const kind = (url) =>
     websites.linkedin && url === websites.linkedin
-      ? `LinkedIn`
+      ? "LinkedIn"
       : websites.github && url === websites.github
-        ? `GitHub`
+        ? "GitHub"
         : websites.twitter && url === websites.twitter
-          ? `Twitter`
-          : `Personal website`;
-  await section(`websites`, () =>
-    add(`SNS`, links, (url, item) => [
-      {
-        name: "type",
-        find: `${item}//div[contains(@id, 'snsType')]`,
-        answer: answers.literalSpec("known-answer", kind(url)),
-      },
-      {
-        name: "link",
-        identity: true,
-        find: `${item}//input[contains(@id, 'link')]`,
-        answer: url,
-      },
-    ]),
+          ? "Twitter"
+          : "Personal website";
+  return JobsFormPipeline.sections(
+    {
+      resume:
+        profile.resumeData?.resumeBase64 &&
+        (input || uploaded()) &&
+        (() => {
+          if (uploaded() && uploaded() !== profile.resumeData.fileName)
+            return { hold: "Review the resume attachment", manualReview: true };
+          return confirmResume(
+            input,
+            () => uploaded() === profile.resumeData.fileName,
+            canProceed,
+            {
+              root: form,
+              start: () => jobsUploadResume(profile.resumeData, () => input),
+            },
+          );
+        }),
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.fullName(`#name`),
+          person.phone(`//input[contains(@class, 'phone-input')]`),
+          person.email(`#email`),
+        ]),
+      employment: () =>
+        add(`Work Experience`, profile.jobData, (entry, item) => {
+          const recordFields = historyFields(entry);
+          return [
+            recordFields.company(`${item}//input[contains(@id, 'company')]`),
+            recordFields.title(`${item}//input[contains(@id, 'title')]`),
+            recordFields.startDate(month(item, 1)),
+            recordFields.endDate(month(item, 2)),
+            recordFields.description(
+              `${item}//textarea[contains(@id, 'desc')]`,
+            ),
+          ];
+        }),
+      education: () =>
+        add(`Education`, profile.educationData, (entry, item) => {
+          const recordFields = historyFields(entry);
+          return [
+            recordFields.school(`${item}//input[contains(@id, 'school')]`),
+            recordFields.degreeOption(`${item}//div[contains(@id, 'degree')]`),
+            recordFields.major(
+              `${item}//input[contains(@id, 'fieldOfStudy')]`,
+              {
+                name: "field-of-study",
+              },
+            ),
+            recordFields.startDate(month(item, 1)),
+            recordFields.endDate(month(item, 2)),
+          ];
+        }),
+      languages: () =>
+        add(`Language`, profile.languageData, (entry, item) => {
+          const recordFields = historyFields(entry);
+          return [
+            recordFields.language(`${item}//div[contains(@id, 'language')]`, {
+              historyKey: "language",
+            }),
+            recordFields.languageLevel(
+              `${item}//div[contains(@id, 'proficiency')]`,
+            ),
+          ];
+        }),
+      websites: () =>
+        add(`SNS`, jobsProfileWebsiteEntries(websites), ({ url }, item) => [
+          {
+            name: "type",
+            find: `${item}//div[contains(@id, 'snsType')]`,
+            answer: answers.literalSpec("known-answer", kind(url)),
+          },
+          {
+            name: "link",
+            historyKey: "url",
+            find: `${item}//input[contains(@id, 'link')]`,
+            answer: url,
+          },
+        ]),
+      disclosures: () => tiktokFillDisclosures(profile),
+      consent: () =>
+        JobsFormPipeline.bind([
+          consentField(
+            "privacy",
+            `//label[contains(@class, 'resumeEdit-privacyArea')]//input`,
+          ),
+        ]),
+    },
+    canProceed,
   );
-  await section(`disclosures`, () => tiktokFillDisclosures(profile));
-  await JobsFormPipeline.bind([
-    consentField(
-      "privacy",
-      `//label[contains(@class, 'resumeEdit-privacyArea')]//input`,
-    ),
-  ]);
-  return entryHold;
 }
 // Structure: one item per Profile entry in a titled section, added with its plus button.
-async function tiktokAddEntries(
-  title,
-  entries,
-  bindings,
-  canProceed,
-  form,
-  parsedRows,
-) {
+async function tiktokAddEntries(title, entries, bindings, canProceed, form) {
   if (!entries?.length) return;
   const section = `//p[contains(@class, 'createFormSection-text') and contains(text(), '${title}')]/../../following-sibling::div[1]`;
   const group = jobsFindXPath("." + section, form);
   if (!(group instanceof Element)) return;
-  const add = () => group.querySelector('i[class*="addMore-plus"]');
-  const items = `(.${section}//div[contains(@class, 'resumeEditForm-item')])`;
-  const used = new Set();
-  let replacementsReady = true;
-  for (const entry of entries) {
-    if (!JobsPageActions.live(canProceed)) return;
-    const rows = Array.from(
-      group.querySelectorAll("div[class*='resumeEditForm-item']"),
-    );
-    const identity = bindings(entry, ".").filter(
-      (field) =>
-        field.identity &&
-        typeof field.answer === "string" &&
-        field.answer.trim(),
-    );
-    let best = -1,
-      bestScore = -1;
-    for (const [index, row] of rows.entries()) {
-      if (used.has(index)) continue;
-      let score = 0;
-      for (const field of identity) {
-        const control = jobsFindXPath(field.find, row);
-        const existing =
-          control instanceof HTMLInputElement ? control.value.trim() : "";
-        if (!existing) continue;
-        const expected = field.answer.trim();
-        if (
-          field.name === "link"
-            ? existing !== expected
-            : existing.toLowerCase() !== expected.toLowerCase()
-        ) {
-          score = -1;
-          break;
-        }
-        score++;
-      }
-      if (score > bestScore) {
-        best = index;
-        bestScore = score;
-      }
-    }
-    const target = best < 0 ? rows.length : best,
-      item = `${items}[${target + 1}]`;
-    if (best < 0) {
-      const hold = {
-        hold: title + " entry could not be added",
-        manualReview: true,
-      };
-      if (!JobsPageActions.click(add())) return hold;
-      if (
-        !(await JobsDOMWait.until(() => jobsFindXPath(item, form), {
-          root: group,
-          timeout: 5000,
-        }))
-      )
-        return hold;
-    }
-    used.add(target);
-    const fields = bindings(entry, item);
-    const results = await JobsFormPipeline.bind(
-      parsedRows?.has(rows[target])
-        ? fields.map((field) => ({ ...field, replace: true }))
-        : fields,
-    );
-    if (!fields.some((field, index) => field.identity && results[index]))
-      replacementsReady = false;
-  }
-  // Leave the original rows intact if a replacement could not be opened.
-  if (parsedRows?.size && replacementsReady) {
-    const rows = group.querySelectorAll("div[class*='resumeEditForm-item']");
-    for (const [index, row] of Array.from(rows).entries()) {
-      if (!parsedRows.has(row) || used.has(index)) continue;
-      const remove = row.querySelector(".formOperate-remove");
-      if (
-        remove &&
-        (!JobsPageActions.live(canProceed) || !JobsPageActions.click(remove))
-      )
-        return;
-    }
-  }
+  // A parsed or restored row can be a person's edit. Use the same one-to-one
+  // identity check as other sites, without deleting or realigning their rows.
+  return fillBoundHistoryRows({
+    root: group,
+    entries,
+    canProceed,
+    rows: () => [
+      ...group.querySelectorAll("div[class*='resumeEditForm-item']"),
+    ],
+    add: () =>
+      JobsPageActions.click(group.querySelector('i[class*="addMore-plus"]')),
+    bindings: (entry, index) =>
+      bindings(
+        entry,
+        `(${section}//div[contains(@class, 'resumeEditForm-item')])[${index + 1}]`,
+      ),
+  });
 }
 async function tiktokFillDisclosures(profile) {
   const person = profileFields(profile);

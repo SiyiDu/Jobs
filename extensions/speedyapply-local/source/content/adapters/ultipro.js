@@ -2,6 +2,7 @@ import { fillHistoryEditors } from "../shared/history-editor.js";
 import {
   accountCredentials,
   accountFields,
+  loginForm,
   registrationFields,
 } from "../shared/account-fields.js";
 import {
@@ -84,8 +85,7 @@ async function ultiproRunApplication({
     jobsAccountStep({
       ...accountCredentials(accountSettings),
       credentialFields,
-      fill: (canProceed, onFields, writeOptions) =>
-        ultiproFillLogin(accountSettings, canProceed, onFields, writeOptions),
+      fill: ultiproFillLogin.bind(null, accountSettings),
       settings: autofillSettings,
       report: setMessage,
       ctx: context,
@@ -244,22 +244,10 @@ async function ultiproFillRegistration(
     { canProceed, onFields, ...writeOptions },
   );
 }
-async function ultiproFillLogin(
-  accountSettings,
-  canProceed = () => true,
-  onFields = undefined,
-  writeOptions = {},
-) {
-  const loginFields = accountFields(accountSettings);
-
-  return jobsFillAccount(
-    [
-      loginFields.email(`//*[contains(@class, 'username')]//input`),
-      loginFields.password(`//*[contains(@class, 'passphrase')]//input`),
-    ],
-    { canProceed, onFields, ...writeOptions },
-  );
-}
+const ultiproFillLogin = loginForm(
+  "//*[contains(@class, 'username')]//input",
+  "//*[contains(@class, 'passphrase')]//input",
+);
 // The translated section heading and action change together. Keep selectors
 // tied to that section so the resume attachment cannot target the parser.
 function ultiproSection(title, localTitle) {
@@ -272,99 +260,96 @@ function ultiproSection(title, localTitle) {
 }
 async function ultiproFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
+
   const geo = addressFields(profile.addressData);
-  await section(`contact`, () =>
-    JobsFormPipeline.bind([
-      // The state list is loaded for the chosen country.
-      geo.country(`#Country`, {
-        after: () =>
-          JobsFormPipeline.settled(
-            document.querySelector(`#OpportunityApply`) || document.body,
-            { canProceed },
-          ),
-      }),
-      geo.address1(`#AddressLine1`),
-      geo.address2(`#AddressLine2`),
-      geo.city(`#City`),
-      geo.state(`#State`),
-      geo.postalCode(`#PostalCode`),
-      person.phone(`#Phone`),
-    ]),
-  );
-  await section(`employment`, () =>
-    ultiproAddEntries(
-      ["Work Experience", "工作经验"],
-      ["Add Experience", "添加工作经验"],
-      profile.jobData,
-      (entry, item) => {
-        const recordFields = historyFields(entry);
-        return [
-          recordFields.title(
-            `${item}//input[@data-automation='job-title-textbox']`,
-          ),
-          recordFields.company(
-            `${item}//input[@data-automation='company-textbox']`,
-          ),
-          recordFields.location(
-            `${item}//input[@data-automation='location-textbox']`,
-          ),
-          ...ultiproMonthBindings(item, `from`, entry.startDate),
-          ...(entry.endDate && !entry.currentlyWorkHere
-            ? ultiproMonthBindings(item, `to`, entry.endDate)
-            : []),
-          recordFields.description(
-            `${item}//textarea[@data-automation='description-textarea']`,
-          ),
-        ];
-      },
-      canProceed,
-    ),
-  );
-  await section(`education`, () =>
-    ultiproAddEntries(
-      ["Education", "教育信息"],
-      ["Add Education", "添加教育信息"],
-      profile.educationData,
-      (entry, item) => {
-        const recordFields = historyFields(entry);
-        return [
-          recordFields.school(
-            `${item}//input[@data-automation='school-textbox']`,
-          ),
-          recordFields.degree(
-            `${item}//input[@data-automation='degree-textbox']`,
-          ),
-          recordFields.majorOption(
-            `${item}//select[@data-automation='major-dropdown']`,
-          ),
-          ...ultiproMonthBindings(item, `from`, entry.startDate),
-          ...ultiproMonthBindings(
-            item,
-            `to`,
-            educationHistory(entry).attendanceEnd,
-          ),
-        ];
-      },
-      canProceed,
-    ),
-  );
-  await section(`skills`, () => ultiproFillSkills(profile.skillsData));
-  await section(`links`, () => ultiproFillWebsites(profile.websiteData));
-  await section(
-    `resume`,
-    () =>
-      profile.resumeData?.resumeBase64 &&
-      jobsUploadResume(
-        profile.resumeData,
-        `${ultiproSection("Documents", "文档").region}//input[@data-automation='upload-file-input']`,
-        true,
-      ),
-  );
-  await section(`source`, () => ultiproFillApplicationSource(profile));
-  await section(`disclosures`, () =>
-    ultiproFillDisclosures(profile.employmentData),
+
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind([
+          // The state list is loaded for the chosen country.
+          geo.country(`#Country`, {
+            after: () =>
+              JobsFormPipeline.settled(
+                document.querySelector(`#OpportunityApply`) || document.body,
+                { canProceed },
+              ),
+          }),
+          geo.address1(`#AddressLine1`),
+          geo.address2(`#AddressLine2`),
+          geo.city(`#City`),
+          geo.state(`#State`),
+          geo.postalCode(`#PostalCode`),
+          person.phone(`#Phone`),
+        ]),
+      employment: () =>
+        ultiproAddEntries(
+          ["Work Experience", "工作经验"],
+          ["Add Experience", "添加工作经验"],
+          profile.jobData,
+          (entry, item) => {
+            const recordFields = historyFields(entry);
+            return [
+              recordFields.title(
+                `${item}//input[@data-automation='job-title-textbox']`,
+              ),
+              recordFields.company(
+                `${item}//input[@data-automation='company-textbox']`,
+              ),
+              recordFields.location(
+                `${item}//input[@data-automation='location-textbox']`,
+              ),
+              ...ultiproMonthBindings(item, `from`, entry.startDate),
+              ...(entry.endDate && !entry.currentlyWorkHere
+                ? ultiproMonthBindings(item, `to`, entry.endDate)
+                : []),
+              recordFields.description(
+                `${item}//textarea[@data-automation='description-textarea']`,
+              ),
+            ];
+          },
+          canProceed,
+        ),
+      education: () =>
+        ultiproAddEntries(
+          ["Education", "教育信息"],
+          ["Add Education", "添加教育信息"],
+          profile.educationData,
+          (entry, item) => {
+            const recordFields = historyFields(entry);
+            return [
+              recordFields.school(
+                `${item}//input[@data-automation='school-textbox']`,
+              ),
+              recordFields.degree(
+                `${item}//input[@data-automation='degree-textbox']`,
+              ),
+              recordFields.majorOption(
+                `${item}//select[@data-automation='major-dropdown']`,
+              ),
+              ...ultiproMonthBindings(item, `from`, entry.startDate),
+              ...ultiproMonthBindings(
+                item,
+                `to`,
+                educationHistory(entry).attendanceEnd,
+              ),
+            ];
+          },
+          canProceed,
+        ),
+      skills: () => ultiproFillSkills(profile.skillsData),
+      links: () => ultiproFillWebsites(profile.websiteData),
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        jobsUploadResume(
+          profile.resumeData,
+          `${ultiproSection("Documents", "文档").region}//input[@data-automation='upload-file-input']`,
+          true,
+        ),
+      source: () => ultiproFillApplicationSource(profile),
+      disclosures: () => ultiproFillDisclosures(profile.employmentData),
+    },
+    canProceed,
   );
 }
 async function ultiproFillApplicationSource(profile) {

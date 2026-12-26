@@ -21,6 +21,12 @@ export function uploadPdf(
   if (input) {
     const run = () => {
       if (!current()) return null;
+      // A site may wait for a previous save before calling run. Never
+      // replace a selection made before or during that wait.
+      if (input.files?.length)
+        return input.files.length === 1 && input.files[0] === file
+          ? input
+          : null;
       const transfer = new DataTransfer();
       transfer.items.add(file);
       input.files = transfer.files;

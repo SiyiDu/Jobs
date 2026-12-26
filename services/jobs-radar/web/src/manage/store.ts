@@ -22,6 +22,8 @@ type State = {
   pending: number;
   unsaved: number;
   error: string;
+  refreshError: string;
+  profileError: string;
   notice: string;
 };
 export async function api(path: string, body?: unknown) {
@@ -38,6 +40,8 @@ export class ManagementStore {
     pending: 0,
     unsaved: 0,
     error: "",
+    refreshError: "",
+    profileError: "",
     notice: "",
   };
   private listeners = new Set<() => void>();
@@ -49,6 +53,8 @@ export class ManagementStore {
   private generation = 0;
   private profileRequest = 0;
   private refreshRequest = 0;
+  private retryProfiles = false;
+  private readingProfiles = false;
   private lifecycle = 0;
   private applicationsVisible = true;
   private viewGeneration = 0;
@@ -69,7 +75,7 @@ export class ManagementStore {
   report = (error: unknown) =>
     this.set({ error: error instanceof Error ? error.message : String(error) });
   setDraftDirty = (draftDirty: boolean) => this.set({ draftDirty });
-  clearError = () => this.set({ error: "" });
+  clearError = () => this.set({ error: "", refreshError: "", profileError: "" });
   private statePath() {
     return this.applicationsVisible
       ? "/api/manage/state"
@@ -124,12 +130,16 @@ export class ManagementStore {
   ) {
     clearInterval(this.timer);
     const lifecycle = ++this.lifecycle;
+    this.readingProfiles = false;
+    this.retryProfiles = true;
     this.applicationsVisible = applicationsVisible;
     this.viewGeneration++;
     this.set({
       loading: true,
       applicationsLoading: applicationsVisible,
       error: "",
+      refreshError: "",
+      profileError: "",
     });
     try {
       const session = existingSession || (await api("/api/session"));
@@ -139,17 +149,29 @@ export class ManagementStore {
         return;
       }
       this.set({ authenticated: true });
-      const [, profiles] = await Promise.all([
-        this.refresh(),
-        this.profileAPI(),
-      ]);
+      // A failed initial read must not disable future visible-page polls.
+      // Only retry a missing list. A valid empty list is already up to date.
+      let polling = false;
+      const poll = async () => {
+        if (polling || lifecycle !== this.lifecycle || this.state.pending) return;
+        polling = true;
+        try {
+          await Promise.all([
+            this.refresh(),
+            this.retryProfiles && this.refreshProfiles(),
+          ]);
+        } finally {
+          polling = false;
+        }
+      };
+      this.timer = setInterval(() => {
+        if (!document.hidden) return poll();
+      }, 15000);
+      await poll();
       if (lifecycle !== this.lifecycle) return;
       // Tags and defaults live on the server; the Profile editor opens a
       // Profile by its own route (#/profile/<id>).
-      this.set({ profiles, loading: false, notice: "已连接 jobs" });
-      this.timer = setInterval(() => {
-        if (!document.hidden) void this.refresh();
-      }, 15000);
+      this.set({ loading: false, notice: "已连接 jobs" });
     } catch (error) {
       if (lifecycle !== this.lifecycle) return;
       this.set({ loading: false, applicationsLoading: false });
@@ -169,6 +191,8 @@ export class ManagementStore {
       docs: {},
       applicationsLoading: false,
       authenticated: false,
+      refreshError: "",
+      profileError: "",
       pending: 0,
       unsaved: 0,
       error: "",
@@ -190,6 +214,7 @@ export class ManagementStore {
       )
         this.set({
           ...(!same(this.state.docs, docs) ? { docs } : {}),
+          refreshError: "",
           applicationsLoading: false,
         });
     } catch (error) {
@@ -199,8 +224,10 @@ export class ManagementStore {
         request === this.refreshRequest &&
         !this.state.pending
       ) {
-        this.set({ applicationsLoading: false });
-        this.report(error);
+        this.set({
+          applicationsLoading: false,
+          refreshError: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }
@@ -443,11 +470,26 @@ export class ManagementStore {
   }
   /** Profiles created or changed elsewhere (another tab, the extension). */
   async refreshProfiles() {
-    if (this.state.pending) return;
+    if (this.state.pending || this.readingProfiles) return;
     const lifecycle = this.lifecycle;
-    const profiles: ProfileSummary[] = await this.profileAPI();
-    if (lifecycle === this.lifecycle && !this.state.pending)
-      this.set({ profiles });
+    const before = this.state.profiles;
+    const current = () => lifecycle === this.lifecycle &&
+      before === this.state.profiles && !this.state.pending;
+    this.readingProfiles = true;
+    try {
+      const profiles: ProfileSummary[] = await this.profileAPI();
+      if (current()) {
+        this.retryProfiles = false;
+        this.set({ profiles, profileError: "" });
+      }
+    } catch (error) {
+      if (current()) {
+        this.retryProfiles = true;
+        this.set({ profileError: error instanceof Error ? error.message : String(error) });
+      }
+    } finally {
+      if (lifecycle === this.lifecycle) this.readingProfiles = false;
+    }
   }
   /** Change a Profile's tag and/or make it its tag's default. */
   setProfileMeta(

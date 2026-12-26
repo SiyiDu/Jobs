@@ -2,6 +2,39 @@ import { controlVisibility } from "./control-visibility.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsPageActions } from "./page-actions.js";
 
+// A picker may have a file before its label appears, or disappear while the
+// server is saving. Only the adapter knows what counts as a retained resume.
+export const resumePending = Object.freeze({
+  hold: "resume_upload_unconfirmed",
+  waitForAttachment: true,
+});
+export async function confirmResume(
+  input,
+  ready,
+  canProceed,
+  {
+    start = undefined,
+    pending = false,
+    timeout = 30000,
+    root = /** @type {Document|Element} */ (document),
+  } = {},
+) {
+  const live = () => JobsPageActions.live(canProceed) && root.isConnected;
+  if (!live()) return resumePending;
+  if (ready()) return null;
+  if (start && !pending && !input?.files?.length) {
+    if (!input?.isConnected) return resumePending;
+    const result = await start();
+    if (result?.hold) return result;
+  }
+  const accepted = await JobsDOMWait.until(() => !live() || ready(), {
+    root,
+    timeout,
+    interval: 250,
+  });
+  return accepted && live() && ready() ? null : resumePending;
+}
+
 // A file input change starts an upload; only the site's acknowledgement ends
 // it. Resume parsers can still overwrite other fields while the upload runs.
 export async function awaitUpload(
@@ -10,6 +43,7 @@ export async function awaitUpload(
   markers,
   {
     timeout = 30000,
+    resumeExisting = false,
     canProceed = /** @type {() => boolean} */ (() => true),
   } = {},
 ) {
@@ -31,8 +65,9 @@ export async function awaitUpload(
       : shown(markers.success);
   const before = receipt();
   let priorFailure = shown(markers.failure);
-  let started = false;
-  const result = await run();
+  const pending = shown(markers.working);
+  let started = pending;
+  const result = pending || resumeExisting ? node : await run();
   if (result?.hold) return result;
   const observe = () => {
     if (!live()) return { hold: "Attachment upload interrupted" };
@@ -47,7 +82,9 @@ export async function awaitUpload(
     }
     const after = receipt();
     if (!after) started = true;
-    return after && (started || after !== before) ? { ready: true } : null;
+    return after && (resumeExisting || started || after !== before)
+      ? { ready: true }
+      : null;
   };
   let outcome;
   do {

@@ -1,3 +1,7 @@
+import {
+  confirmResume,
+  resumePending,
+} from "../../../src/custom/upload-completion.js";
 import { accountCredentials } from "../shared/account-fields.js";
 import { workdayAccountNotice } from "../shared/workday-account-notice.js";
 import { isWorkdayReceipt } from "../../../src/custom/receipt-sites.js";
@@ -305,31 +309,29 @@ async function workdayUploadResume(resume, canProceed = () => true) {
         ),
     );
   if (completed()) return null;
-  // Never remove unrelated attachments or re-upload an already pending file.
-  if (!scope.querySelector('[data-automation-id="file-upload-item"]')) {
-    const input = await JobsDOMWait.until(
+  const pending = () =>
+    !!scope.querySelector(
+      '[data-automation-id="file-upload-item"],[role="progressbar"],[aria-busy="true"]',
+    );
+  const picker = () => scope.querySelector('input[type="file"]');
+  if (!pending() && !picker())
+    await JobsDOMWait.until(
       () =>
-        !JobsPageActions.live(canProceed)
-          ? { cancelled: true }
-          : scope.querySelector('input[type="file"]'),
+        !JobsPageActions.live(canProceed) ||
+        !scope.isConnected ||
+        pending() ||
+        picker(),
       { root: scope, timeout: 3000 },
     );
-    if (input?.cancelled) return null;
-    if (!input) return { hold: "resume_upload_unconfirmed" };
-    jobsUploadResume(resume, 'input[type="file"]', false, scope);
-  }
-  const accepted = await JobsDOMWait.until(
-    () =>
-      !JobsPageActions.live(canProceed)
-        ? { cancelled: true }
-        : scope.isConnected && completed(),
-    { root: document, timeout: 30000 },
-  );
-  if (accepted?.cancelled) return null;
-  if (!accepted) return { hold: "resume_upload_unconfirmed" };
+  if (!scope.isConnected) return resumePending;
+  const input = picker();
+  const hold = await confirmResume(input, completed, canProceed, {
+    pending: pending(),
+    start: () => jobsUploadResume(resume, 'input[type="file"]', false, scope),
+  });
+  if (hold) return hold;
   await JobsFormPipeline.settled(document, { canProceed });
-  if (!JobsPageActions.live(canProceed)) return null;
-  return completed() ? null : { hold: "resume_upload_unconfirmed" };
+  return completed() ? null : resumePending;
 }
 async function workdayFillVoluntaryDisclosures(profile) {
   const disclose = disclosureFields(profile.employmentData);
@@ -364,29 +366,29 @@ async function workdayFillVoluntaryDisclosures(profile) {
   return results[0] || null;
 }
 async function workdayFillExperiencePage(profile, canProceed = () => true) {
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  const employment = await section(`employment`, () =>
-    workdayFillEmploymentHistory(profile.jobData, canProceed),
+  return JobsFormPipeline.sections(
+    {
+      employment:
+        profile.jobData?.length &&
+        (() => workdayFillEmploymentHistory(profile.jobData, canProceed)),
+      education:
+        profile.educationData?.length &&
+        (() => workdayFillEducationHistory(profile.educationData, canProceed)),
+      resume:
+        profile.resumeData?.resumeBase64 &&
+        (() => workdayUploadResume(profile.resumeData, canProceed)),
+      languages:
+        profile.languageData?.length &&
+        (() => workdayFillLanguages(profile.languageData)),
+      skills:
+        profile.skillsData?.length &&
+        (() => workdayFillSkills(profile.skillsData)),
+      websites:
+        jobsProfileWebsiteEntries(profile.websiteData || {}).length &&
+        (() => workdayFillWebsites(profile.websiteData)),
+    },
+    canProceed,
   );
-  const education = await section(`education`, () =>
-    workdayFillEducationHistory(profile.educationData, canProceed),
-  );
-  const upload = await section(
-    `resume`,
-    () =>
-      profile.resumeData?.resumeBase64 &&
-      workdayUploadResume(profile.resumeData, canProceed),
-  );
-  if (upload?.hold) return upload;
-  await section(`languages`, () => workdayFillLanguages(profile.languageData));
-  await section(
-    `skills`,
-    () =>
-      profile.skillsData?.length > 0 && workdayFillSkills(profile.skillsData),
-  );
-  await section(`websites`, () => workdayFillWebsites(profile.websiteData));
-  return employment || education;
 }
 async function workdayFillEmploymentHistory(entries, canProceed = () => true) {
   const lower = jobsLowercaseXPath("@aria-labelledby"),
@@ -672,15 +674,16 @@ async function workdayFillWebsites(websites) {
   }
 }
 async function workdayFillInformationPage(profile, canProceed = () => true) {
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  await section(`source`, () => workdayFillPriorEmploymentAndSource(profile));
-  await section(`country`, () =>
-    workdaySelectCountryAndWait(profile.addressData.country),
+  return JobsFormPipeline.sections(
+    {
+      source: () => workdayFillPriorEmploymentAndSource(profile),
+      country: () => workdaySelectCountryAndWait(profile.addressData.country),
+      name: () => workdayFillName(profile.nameData),
+      address: () => workdayFillAddress(profile.addressData),
+      contact: () => workdayFillContact(profile.contactData),
+    },
+    canProceed,
   );
-  await section(`name`, () => workdayFillName(profile.nameData));
-  await section(`address`, () => workdayFillAddress(profile.addressData));
-  await section(`contact`, () => workdayFillContact(profile.contactData));
 }
 async function workdayFillPriorEmploymentAndSource(profile) {
   const person = profileFields(profile);
@@ -839,7 +842,12 @@ async function workdayFillQuestionnaire(pageXPath, context) {
     ["//textarea", "ancestor::fieldset[1]//legend"],
   ]);
 }
-async function workdayHandleReviewPage(settings, jobsProfile, setMessage) {
+async function workdayHandleReviewPage(
+  settings,
+  jobsProfile,
+  setMessage,
+  review = undefined,
+) {
   JobsDiagnostics?.note(
     "review_submit_policy",
     null,
@@ -848,9 +856,9 @@ async function workdayHandleReviewPage(settings, jobsProfile, setMessage) {
       : "auto_submit_disabled",
   );
   await JobsAutomatic.advance({
-    root: document.querySelector(
-      JobsPlatformConfig.structure.workday.reviewRoot,
-    ),
+    root:
+      review ||
+      document.querySelector(JobsPlatformConfig.structure.workday.reviewRoot),
     profile: jobsProfile,
     review: true,
     action: navigationAction(settings, "submit"),
@@ -950,14 +958,19 @@ async function workdayRunApplication({
   async function runStep(fill, stepXPath) {
     try {
       await loaded(stepXPath);
-      await JobsFormPipeline.settled(jobsFindXPath(stepXPath));
-      // The step may already be gone (Apply Manually, a quick continue); a
-      // missing step is not a manual-completion status for the next one.
-      if (!jobsFindXPath(stepXPath)) return;
+      const root = jobsFindXPath(stepXPath);
+      const url = location.href;
+      const current = () =>
+        !context?.isInvalid && root?.isConnected && location.href === url;
+      if (!current()) return;
+      await JobsFormPipeline.settled(root, { canProceed: current });
+      if (!current() || jobsFindXPath(stepXPath) !== root) return;
       const profile = await getProfile();
+      if (!current() || jobsFindXPath(stepXPath) !== root) return;
       JobsDiagnostics?.note("auto_adapter_preparing", null, stepXPath);
       await JobsAutomatic.advance({
-        root: jobsFindXPath(stepXPath),
+        root,
+        canProceed: current,
         profile,
         setMessage,
         ...navigationStep(autofillSettings, "next"),
@@ -1039,10 +1052,14 @@ async function workdayRunApplication({
         { signal: context?.signal },
       );
       if (!review || context?.isInvalid) return;
+      const profile = await getProfile();
+      if (context?.isInvalid || !review.isConnected || !reader.visible(review))
+        return;
       await workdayHandleReviewPage(
         autofillSettings,
-        await getProfile(),
+        profile,
         setMessage,
+        review,
       );
     } catch (error) {
       JobsDiagnostics?.note(

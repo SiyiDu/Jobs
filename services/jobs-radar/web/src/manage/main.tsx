@@ -17,6 +17,7 @@ import { store, useManagement } from "./store";
 
 export function Management({ route }: { route: string }) {
   const state = useManagement();
+  const error = state.error || state.profileError || state.refreshError;
   return (
     <>
       {state.authenticated && (state.pending > 0 || state.unsaved > 0) && (
@@ -39,14 +40,14 @@ export function Management({ route }: { route: string }) {
       )}
       <Suspense fallback={<PageSpinner label="正在读取资料" />}>
         <section className="space-y-6" aria-label="投递管理">
-          {state.error && (
+          {error && (
             <Card>
               <Card.Content>
                 <div
                   role="alert"
                   className="flex justify-between items-start gap-4 text-danger"
                 >
-                  <p>{state.error}</p>
+                  <p>{error}</p>
                   <Button variant="ghost" onPress={store.clearError}>
                     关闭
                   </Button>

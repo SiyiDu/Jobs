@@ -1,3 +1,4 @@
+import { confirmResume } from "../../../src/custom/upload-completion.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import {
   profileFields,
@@ -271,52 +272,49 @@ async function greenhouseUploadResume(resume, canProceed = () => true) {
         `//div[@aria-labelledby="upload-label-resume"]//div[contains(@class, "file-upload__filename")]`,
       )
     );
-  const matches = () =>
-    resume?.fileName && fileName()?.textContent?.trim() === resume.fileName;
-  const completed = () =>
-    matches() &&
-    !fileName()?.closest('[aria-busy="true"]') &&
-    !document.querySelector(selector)?.closest('[aria-busy="true"]');
-  if (completed()) return null;
-  if (!resume?.resumeBase64 || !document.querySelector(selector)) {
+  const input = document.querySelector(selector);
+  const name = () => fileName()?.textContent?.trim();
+  const busy = () =>
+    !!(
+      fileName()?.closest('[aria-busy="true"]') ||
+      document.querySelector(selector)?.closest('[aria-busy="true"]')
+    );
+  if (!resume?.resumeBase64 || (!input && !name() && !busy())) {
     JobsDiagnostics?.note(
-      `auto_upload_skipped`,
+      "auto_upload_skipped",
       null,
-      resume?.resumeBase64 ? `no_control` : `no_resume`,
+      resume?.resumeBase64 ? "no_control" : "no_resume",
     );
     return null;
   }
-  if (!JobsPageActions.live(canProceed)) return null;
-  const input = document.querySelector(selector);
-  if (!matches())
-    jobsUploadResume(resume, input.id === "resume" ? "#resume" : selector);
-  const confirmed = await JobsDOMWait.until(
-    () =>
-      !JobsPageActions.live(canProceed) ? { cancelled: true } : completed(),
-    { timeout: 30000, interval: 250 },
+  if (name() && name() !== resume.fileName)
+    return { hold: "Review the resume attachment", manualReview: true };
+  return confirmResume(
+    input,
+    () => name() === resume.fileName && !busy(),
+    canProceed,
+    {
+      pending: !!name() || busy(),
+      start: () =>
+        jobsUploadResume(resume, input.id === "resume" ? "#resume" : selector),
+    },
   );
-  return (confirmed && !confirmed.cancelled) || confirmed?.cancelled
-    ? null
-    : { hold: `resume_upload_unconfirmed` };
 }
 async function greenhouseFillApplication(profile, canProceed = () => true) {
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  await section(`contact`, () => greenhouseFillContact(profile, canProceed));
-  await section(`education`, () =>
-    greenhouseFillEducationHistory(profile.educationData, canProceed),
-  );
-  await section(`employment`, () =>
-    greenhouseFillEmploymentHistory(profile.jobData, canProceed),
-  );
-  await section(`demographics`, () =>
-    greenhouseFillDemographicQuestions(profile.employmentData, canProceed),
-  );
-  await section(`disclosures`, () =>
-    greenhouseFillStandardDisclosures(profile.employmentData, canProceed),
-  );
-  return section(`resume`, () =>
-    greenhouseUploadResume(profile.resumeData, canProceed),
+  return JobsFormPipeline.sections(
+    {
+      contact: () => greenhouseFillContact(profile, canProceed),
+      education: () =>
+        greenhouseFillEducationHistory(profile.educationData, canProceed),
+      employment: () =>
+        greenhouseFillEmploymentHistory(profile.jobData, canProceed),
+      demographics: () =>
+        greenhouseFillDemographicQuestions(profile.employmentData, canProceed),
+      disclosures: () =>
+        greenhouseFillStandardDisclosures(profile.employmentData, canProceed),
+      resume: () => greenhouseUploadResume(profile.resumeData, canProceed),
+    },
+    canProceed,
   );
 }
 var greenhouseLegacyQuestionLabelXPath = `//div[@id='custom_fields']//div[@class='field']/label`;
@@ -485,31 +483,28 @@ async function greenhouseLegacyFillApplication(
   profile,
   canProceed = () => true,
 ) {
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  await section(`contact`, () =>
-    greenhouseLegacyFillContact(profile, canProceed),
-  );
-  await section(
-    `resume`,
-    () =>
-      profile.resumeData?.resumeBase64 &&
-      jobsUploadResume(
-        profile.resumeData,
-        `#s3_upload_for_resume input[type='file']`,
-      ),
-  );
-  await section(`education`, () =>
-    greenhouseLegacyFillEducationHistory(profile.educationData, canProceed),
-  );
-  await section(`employment`, () =>
-    greenhouseLegacyFillEmploymentHistory(profile.jobData, canProceed),
-  );
-  await section(`demographics`, () =>
-    greenhouseLegacyFillDemographicQuestions(profile.employmentData),
-  );
-  await section(`disclosures`, () =>
-    greenhouseLegacyFillStandardDisclosures(profile.employmentData, canProceed),
+  return JobsFormPipeline.sections(
+    {
+      contact: () => greenhouseLegacyFillContact(profile, canProceed),
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        jobsUploadResume(
+          profile.resumeData,
+          `#s3_upload_for_resume input[type='file']`,
+        ),
+      education: () =>
+        greenhouseLegacyFillEducationHistory(profile.educationData, canProceed),
+      employment: () =>
+        greenhouseLegacyFillEmploymentHistory(profile.jobData, canProceed),
+      demographics: () =>
+        greenhouseLegacyFillDemographicQuestions(profile.employmentData),
+      disclosures: () =>
+        greenhouseLegacyFillStandardDisclosures(
+          profile.employmentData,
+          canProceed,
+        ),
+    },
+    canProceed,
   );
 }
 function greenhouseConfirmationJobUrl(value = location.href) {

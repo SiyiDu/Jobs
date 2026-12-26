@@ -19,21 +19,28 @@ function doverRunApplication(options) {
     fill: doverFillApplication,
   });
 }
-async function doverFillApplication(profile) {
+async function doverFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
-  await JobsFormPipeline.bind([
-    person.firstName(`[name='firstName']`),
-    person.lastName(`[name='lastName']`),
-    person.linkedin(`[name='linkedinUrl']`),
-    person.email(`[name='email']`),
-    person.phone(`[name='phoneNumber']`),
-  ]);
-  profile.resumeData?.resumeBase64 &&
-    jobsUploadResume(
-      profile.resumeData,
-      `//div[contains(text(),'Resume')]/following-sibling::div//input[@type='file']`,
-      true,
-    );
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`[name='firstName']`),
+          person.lastName(`[name='lastName']`),
+          person.linkedin(`[name='linkedinUrl']`),
+          person.email(`[name='email']`),
+          person.phone(`[name='phoneNumber']`),
+        ]),
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        jobsUploadResume(
+          profile.resumeData,
+          `//div[contains(text(),'Resume')]/following-sibling::div//input[@type='file']`,
+          true,
+        ),
+    },
+    canProceed,
+  );
 }
 async function doverTrackApplication(record = true, company = "") {
   const titleUrl = location.href;

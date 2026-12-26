@@ -157,6 +157,22 @@ test("the real Lever adapter waits for resume parsing before selecting location"
     );
     f.input.blur();
     assert.equal(JSON.parse(f.backing.value).name, f.input.value);
+    const resume = () =>
+      f.w.JobsFormPipeline.within(
+        {
+          root: f.root,
+          resume: true,
+          ledger: f.w.JobsFormPipeline.ledger(f.root),
+        },
+        () => f.w.leverFillApplication(profile),
+      );
+    assert.equal((await resume())?.hold, undefined);
+    assert.equal(uploads, 1);
+    const manual = new f.w.File(["manual"], "Mine.pdf");
+    f.uploadInput.files = [manual];
+    assert.match((await resume()).hold, /Review the resume attachment/);
+    assert.equal(f.uploadInput.files[0], manual);
+    assert.equal(uploads, 1);
   } finally {
     f.close();
   }

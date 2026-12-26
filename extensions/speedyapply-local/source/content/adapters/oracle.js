@@ -185,11 +185,7 @@ async function oracleFillApplication(root, profile, canProceed = () => true) {
           () => jobsEnsureResume(profile.resumeData, input, canProceed),
           { canProceed },
         );
-        if (result?.hold || result === null)
-          attachment = {
-            ...(result || { hold: "Resume upload failed", manualReview: true }),
-            waitForAttachment: true,
-          };
+        if (result?.hold) attachment = result;
       },
     });
   }

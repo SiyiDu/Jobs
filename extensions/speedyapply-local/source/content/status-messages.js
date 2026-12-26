@@ -169,6 +169,14 @@ export function statusMessages(
       .catch(() => {})
       .then(async () => {
         if (!panel.active) return;
+        // A slow worker needs only the latest progress snapshot. Never drop
+        // a decision, verification request, stop or receipt.
+        if (
+          extra.phase === "in-progress" &&
+          extra.sections &&
+          panel.last?.extra !== extra
+        )
+          return;
         const message = {
           type: "jobs:panel-status",
           id,

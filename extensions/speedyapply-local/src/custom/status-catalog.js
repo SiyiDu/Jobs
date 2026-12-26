@@ -177,10 +177,79 @@ const stepStops = {
   history_review_experience: "请核对 Experience 中已有的工作记录",
   history_review_skills: "请核对 Skills 中已有的技能",
   history_review_languages: "请核对 Languages 中已有的语言",
-  section_stopped: "经历条目没填完，在网页补全",
+  section_stopped: "有一项没填完，请检查网页",
   resume_review: "核对网页上的简历附件",
 };
+export const sectionNames = {
+  name: "姓名",
+  country: "国家或地区",
+  personal: "个人信息",
+  contact: "联系方式",
+  address: "地址",
+  employment: "工作经历",
+  experience: "工作经历",
+  education: "教育经历",
+  "education-history": "学历记录",
+  "education-enrollment": "在读情况",
+  resume: "简历附件",
+  languages: "语言能力",
+  skills: "技能",
+  websites: "个人链接",
+  links: "个人链接",
+  disclosures: "声明",
+  demographics: "自愿披露项",
+  "self-identification": "自愿披露项",
+  questions: "申请问题",
+  consent: "确认事项",
+  additional: "补充信息",
+  source: "招聘渠道",
+  preferences: "求职偏好",
+};
+export const sectionStates = {
+  waiting: "等待中",
+  running: "核对中",
+  checked: "已检查",
+  held: "需确认",
+};
+export function canRecheckSection(phase, sections) {
+  return (
+    ["complete-manually", "resume-save-unconfirmed", "plugin-error"].includes(
+      phase,
+    ) && !!sections?.some((step) => step.state === "held")
+  );
+}
+export function readSections(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const steps = [];
+  for (const row of value) {
+    if (
+      typeof row?.name !== "string" ||
+      typeof row.state !== "string" ||
+      !Object.hasOwn(sectionNames, row.name) ||
+      !Object.hasOwn(sectionStates, row.state) ||
+      seen.has(row.name)
+    )
+      continue;
+    seen.add(row.name);
+    const { name, state, done, total } = row;
+    const counted =
+      Number.isSafeInteger(total) &&
+      Number.isSafeInteger(done) &&
+      total > 0 &&
+      done >= 0 &&
+      done <= total;
+    steps.push({ name, state, ...(counted ? { done, total } : {}) });
+  }
+  return steps;
+}
 const reasonTexts = {
+  "in-progress": Object.fromEntries(
+    Object.entries(sectionNames).map(([key, label]) => [
+      key,
+      "正在核对" + label,
+    ]),
+  ),
   "application-entry-sign-in": {
     yc: "在职位页点「Apply to role」，登录 YC 后继续申请",
   },
@@ -202,6 +271,7 @@ const reasonTexts = {
     upload_failed: "简历上传失败，在网页手动上传",
   },
   "profile-unavailable": {
+    reconnecting: "暂时读不到资料，等待重新连接",
     lookup: "未能核对岗位，点「准备本页回答」重试",
     unreachable: "读不到 Profile，点「准备本页回答」",
     deleted: "Profile 已删除，重新选一个",

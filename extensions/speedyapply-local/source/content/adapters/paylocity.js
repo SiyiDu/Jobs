@@ -1,3 +1,4 @@
+import { confirmResume } from "../../../src/custom/upload-completion.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import {
   disclosureFields,
@@ -17,14 +18,12 @@ import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import { pageFacts } from "../../../src/custom/page-state.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runFormStep } from "../shared/step-watcher.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsFindXPath,
   jobsFindAllXPath,
-  jobsFormNavigation,
   jobsUploadResume,
   jobsWaitForCssNodes,
   jobsWatchCssPresence,
@@ -40,19 +39,16 @@ async function paylocityFillDisclosures(employment) {
   ]);
 }
 async function paylocityFillInformationPage(profile, canProceed = () => true) {
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  const upload = await section(`resume`, () =>
-    paylocityUploadResume(profile.resumeData, canProceed),
-  );
-  if (upload === null || upload?.hold || !JobsPageActions.live(canProceed))
-    return upload || { hold: "resume_upload_unconfirmed" };
-  await section(`personal`, () => paylocityFillPersonalInformation(profile));
-  await section(`employment`, () =>
-    paylocityFillEmploymentHistory(profile.jobData, canProceed),
-  );
-  await section(`education`, () =>
-    paylocityFillEducationHistory(profile.educationData, canProceed),
+  return JobsFormPipeline.sections(
+    {
+      resume: () => paylocityUploadResume(profile.resumeData, canProceed),
+      personal: () => paylocityFillPersonalInformation(profile),
+      employment: () =>
+        paylocityFillEmploymentHistory(profile.jobData, canProceed),
+      education: () =>
+        paylocityFillEducationHistory(profile.educationData, canProceed),
+    },
+    canProceed,
   );
 }
 async function paylocityFillEmploymentHistory(
@@ -154,10 +150,11 @@ async function paylocityFillEducationHistory(
               educationData: [entry],
             })?.answer;
             if (!/^\d+(?:\.\d+)?$/.test(expected || "")) return;
-            if (!node.value || paylocityGpaRepairValue(node) === expected)
-              return expected;
+            if (!node.value) return expected;
+            return paylocityGpaRepairValue(node);
           },
           replace: true,
+          repairInvalid: true,
         },
         {
           name: "graduated",
@@ -193,22 +190,6 @@ function paylocityGpaRepairValue(node) {
   if (!error) return;
   return node.value.trim().match(/^(\d+(?:\.\d+)?)\s*\/\s*\d+(?:\.\d+)?$/)?.[1];
 }
-async function paylocityRepairInformationPage() {
-  // A resume preserves the populated draft, including manual history entries.
-  // Only change a rejected GPA whose numeric grade is already on the page.
-  await JobsFormPipeline.bind(
-    [
-      ...document.querySelectorAll(
-        '.education-history-group input[data-automation-id^="educationHistoryGpa"]',
-      ),
-    ].map((node) => ({
-      name: "gpa-format",
-      find: () => node,
-      answer: paylocityGpaRepairValue,
-      replace: true,
-    })),
-  );
-}
 // The resume is uploaded as an attachment only, not used to prefill the form.
 async function paylocityUploadResume(resume, canProceed = () => true) {
   const input = /** @type {HTMLInputElement|null} */ (
@@ -235,27 +216,23 @@ async function paylocityUploadResume(resume, canProceed = () => true) {
     },
   ]);
   if (!JobsPageActions.live(canProceed) || !input.isConnected) return hold;
-  if (!selected) jobsUploadResume(resume, () => input);
-  // The uploaded state replaces the picker with a filename and a Remove
-  // button. A selection or an error message containing the name is not an ACK.
-  const outcome = await JobsDOMWait.until(
-    () => {
-      if (!JobsPageActions.live(canProceed) || !region?.isConnected)
-        return hold;
-      if (rejected()) return hold;
-      const remove = region.querySelector("#remove-resume");
-      const label = remove?.closest(".rounded-box")?.querySelector(".no-wrap");
-      return remove &&
-        reader.visible(remove) &&
-        label &&
-        reader.visible(label) &&
-        label.textContent.trim() === filename
-        ? { ready: true }
-        : null;
-    },
-    { timeout: 30000 },
-  );
-  if (!outcome?.ready) return hold;
+  // A selection or an error message containing the name is not an ACK.
+  const ready = () => {
+    const remove = region.querySelector("#remove-resume");
+    const label = remove?.closest(".rounded-box")?.querySelector(".no-wrap");
+    return (
+      !rejected() &&
+      remove &&
+      reader.visible(remove) &&
+      label &&
+      reader.visible(label) &&
+      label.textContent.trim() === filename
+    );
+  };
+  return confirmResume(input, ready, () => canProceed() && !rejected(), {
+    root: region,
+    start: () => jobsUploadResume(resume, () => input),
+  });
 }
 function paylocityAddressFields(prefix, address) {
   const geo = addressFields(address);
@@ -330,40 +307,28 @@ async function paylocityFillAcknowledgements() {
 // Each Paylocity page runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (work authorization, veteran status and the
 // screening pages), AI for remaining required answers, review and navigation.
-async function paylocityRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
-  const run = async (fill, repairOnResume = undefined) => {
+async function paylocityRunApplication(options) {
+  const { autofillSettings, ctx: context } = options;
+  const page = JobsPlatformConfig.structure.paylocity;
+  const run = (selector, fill) => {
     void jobsReportJobTitle(paylocityReadApplication().jobTitle);
-    const profile = await getProfile();
-    await JobsFormPipeline.settled(pageFacts.root() || document.body);
-    await JobsAutomatic.advance({
-      profile,
-      setMessage,
-      ...jobsFormNavigation("paylocity", pageFacts.root(), autofillSettings),
-      fill: fill && ((canProceed) => fill(profile, canProceed)),
-      repairOnResume,
+    return runFormStep("paylocity", options, fill, {
+      visible: () => document.querySelector(selector),
     });
   };
-  jobsWaitForCssNodes(JobsPlatformConfig.structure.paylocity.infoRoot).then(
-    () => run(paylocityFillInformationPage, paylocityRepairInformationPage),
+  const step = (selector, fill) =>
+    jobsWaitForCssNodes(selector).then(() => run(selector, fill));
+  step(page.infoRoot, paylocityFillInformationPage);
+  const screeners =
+    "#pcty-wr-apply-screeners,#pcty-wr-apply-references,#pcty-wr-expanded-identity-page";
+  jobsWatchCssPresence(screeners, async () => {
+    await jobsMountManualAnswerControls(context, [[`//textarea`, `..`]]);
+    await run(screeners, null);
+  });
+  step(page.eeoRoot, (profile) =>
+    paylocityFillDisclosures(profile.employmentData),
   );
-  jobsWatchCssPresence(
-    `#pcty-wr-apply-screeners,#pcty-wr-apply-references,#pcty-wr-expanded-identity-page`,
-    async () => {
-      await jobsMountManualAnswerControls(context, [[`//textarea`, `..`]]);
-      await run(null);
-    },
-  );
-  jobsWaitForCssNodes(JobsPlatformConfig.structure.paylocity.eeoRoot).then(() =>
-    run((profile) => paylocityFillDisclosures(profile.employmentData)),
-  );
-  jobsWaitForCssNodes(JobsPlatformConfig.structure.paylocity.reviewRoot).then(
-    () => run(paylocityFillAcknowledgements),
-  );
+  step(page.reviewRoot, paylocityFillAcknowledgements);
   if (autofillSettings.saveApplications) {
     jobsTrackSubmitAttempt(
       JobsPlatformConfig.structure.paylocity.submit,
@@ -396,7 +361,6 @@ export {
   paylocityFillInformationPage,
   paylocityFillEmploymentHistory,
   paylocityFillEducationHistory,
-  paylocityRepairInformationPage,
   paylocityUploadResume,
   paylocityFillPersonalInformation,
   paylocityAddEntries,

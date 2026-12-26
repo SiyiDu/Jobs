@@ -996,13 +996,19 @@ export async function oracleFillHistory(
   function fail(region, section, reason) {
     failure ||= { section, reason };
     blocked.add(region);
+    JobsFormPipeline.reportSection?.(section.toLowerCase(), "held");
     noteHistory(region, section, "pending", reason);
   }
   async function step(region, section, run) {
     try {
+      const name = section.toLowerCase();
+      JobsFormPipeline.reportSection?.(name, "running");
       const result = await run.next();
-      if (!result.done) waiting.set(region, { section, run, ...result.value });
-      else if (result.value) fail(region, section, result.value);
+      if (!result.done) {
+        waiting.set(region, { section, run, ...result.value });
+        JobsFormPipeline.reportSection?.(name, "held");
+      } else if (result.value) fail(region, section, result.value);
+      else JobsFormPipeline.reportSection?.(name, "checked");
     } catch (err) {
       if (!canProceed()) throw err;
       fail(region, section, "editor_error");

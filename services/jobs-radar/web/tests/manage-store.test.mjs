@@ -166,6 +166,52 @@ async function fixture() {
   };
 }
 
+test("a missed initial Profile list retries on the normal poll without replacing drafts or polling twice", async () => {
+  const h = await fixture();
+  try {
+    const { store, w } = h;
+    store.stop();
+    let poll, reads = 0;
+    w.setInterval = (fn, ms) => {
+      assert.equal(ms, 15000);
+      poll = fn;
+      return 1;
+    };
+    Object.defineProperty(w.document, "hidden", { value: false });
+    const delayed = gate();
+    h.intercept(async url => {
+      if (url !== "/api/manage/profiles") return;
+      if (++reads === 1) throw Error("List offline");
+      await delayed.promise;
+    });
+    await store.start({ authenticated: true });
+    assert.equal(store.state.profiles.length, 0);
+    assert.match(store.state.profileError, /List offline/);
+    assert.equal(store.state.docs.settings.value.testValue, 10);
+    assert.equal(store.state.loading, false);
+    assert.equal(typeof poll, "function");
+    store.setDraftDirty(true);
+    store.report(Error("Keep this edit"));
+    h.docs.settings = { value: {testValue: 25}, revision: 2 };
+    const recovering = poll();
+    await poll();
+    assert.equal(reads, 2);
+    delayed.resolve();
+    await recovering;
+    assert.equal(store.state.profiles.length, 2);
+    assert.equal(store.state.profileError, "");
+    assert.equal(store.state.docs.settings.value.testValue, 25);
+    assert.match(store.state.error, /Keep this edit/);
+    assert.equal(store.state.draftDirty, true);
+    await poll();
+    assert.equal(reads, 2);
+    store.stop();
+    const before = h.requests.length;
+    await poll();
+    assert.equal(h.requests.length, before);
+  } finally { h.close(); }
+});
+
 test("a failed refresh resumes and is not an unsaved edit", async () => {
   const h = await fixture();
   try {
@@ -175,10 +221,12 @@ test("a failed refresh resumes and is not an unsaved edit", async () => {
     });
     await h.store.refresh();
     assert.equal(h.store.state.unsaved || 0, 0);
+    assert.match(h.store.state.refreshError, /Temporary read failure/);
     h.intercept(undefined);
     h.docs.settings = { value: {testValue: 23}, revision: 2 };
     await h.store.refresh();
     assert.equal(h.store.state.docs.settings.value.testValue, 23);
+    assert.equal(h.store.state.refreshError, "");
   } finally {
     h.close();
   }

@@ -7,14 +7,12 @@ import {
 } from "../shared/profile-fields.js";
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { pageFacts } from "../../../src/custom/page-state.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runFormStep } from "../shared/step-watcher.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsFindXPath,
-  jobsFormNavigation,
   jobsUploadResume,
   jobsWaitForCssNodes,
 } from "../shared/dom-controls.js";
@@ -22,42 +20,29 @@ import {
 // disclosures, then the rules (veteran status and the questions step), AI
 // for remaining required answers, review and navigation. The guest sign-in
 // step is filled only; the attestation step submits.
-async function adpRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  accountSettings,
-  ctx: context,
-}) {
-  const step = (selector, fill, navigation = `next`) =>
-    jobsWaitForCssNodes(selector).then(async () => {
-      const profile = await getProfile();
-      await JobsFormPipeline.settled(pageFacts.root() || document.body);
-      await JobsAutomatic.advance({
-        profile,
-        setMessage,
-        ...(navigation
-          ? jobsFormNavigation(
-              "adp",
-              pageFacts.root(),
-              autofillSettings,
-              navigation,
-            )
-          : { action: "fill" }),
-        fill: fill && ((canProceed) => fill(profile, canProceed)),
-      });
-    });
+async function adpRunApplication(options) {
+  const { accountSettings, autofillSettings, ctx: context } = options;
+  const step = (selector, fill, expected = "next") =>
+    jobsWaitForCssNodes(selector).then(() =>
+      runFormStep("adp", options, fill, {
+        expected,
+        visible: () => document.querySelector(selector),
+      }),
+    );
   step(
     `[name='loginView']`,
     (profile) => adpFillGuestAccount(profile, accountSettings),
     null,
   );
   step(`.personal-step-container`, adpFillPersonalInformation);
-  step(
-    `#resumeUploadContainer`,
-    async ({ resumeData }) =>
-      resumeData?.resumeBase64 &&
-      jobsUploadResume(resumeData, `#resumeUploadContainer input`),
+  step(`#resumeUploadContainer`, ({ resumeData }, canProceed) =>
+    JobsFormPipeline.section(
+      "resume",
+      () =>
+        resumeData?.resumeBase64 &&
+        jobsUploadResume(resumeData, `#resumeUploadContainer input`),
+      { canProceed },
+    ),
   );
   jobsWaitForCssNodes(`.questions-main-container`).then(() =>
     jobsMountManualAnswerControls(context, [

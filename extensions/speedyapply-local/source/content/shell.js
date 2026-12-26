@@ -35,7 +35,7 @@ import {
   jobsEntryStage,
 } from "./shared/application-steps.js";
 import { isSignInPage } from "../../src/custom/sign-in-credit.js";
-import { jobsGetProfile } from "./shared/profiles.js";
+import { pageProfileReader } from "./shared/profiles.js";
 import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
 import {
@@ -44,6 +44,7 @@ import {
 } from "../../src/custom/ultipro-account.js";
 import {
   isPhase,
+  canRecheckSection,
   knownReason,
   statusGroup,
   statusText,
@@ -96,9 +97,11 @@ export function lifecycle() {
     /** @type {string|undefined} the application's run state at its gate */
     run: undefined,
     announcedRun: undefined,
+    retryProfile: undefined,
   };
   window.addEventListener("pagehide", () => controller.abort("pagehide"), {
     once: true,
+    signal: controller.signal,
   });
   return context;
 }
@@ -283,6 +286,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
       receiptSaved = value === "previously-confirmed",
       reason = undefined,
       detail = undefined,
+      sections = undefined,
     } = {},
   ) => {
     if (reason !== undefined || detail !== undefined)
@@ -290,7 +294,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
         reason: reason || "",
         detail: String(detail || "").slice(0, 120),
       });
-    else if (statusGroup(value) === "working") causes.clear();
+    else if (!reannounce && statusGroup(value) === "working") causes.clear();
     if (panel.available && panel.available.url !== location.href) {
       panel.available = null;
       current = "";
@@ -485,6 +489,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
         ? { signInMethods: panel.signInChoice.methods }
         : {}),
       phase: known ? value : value ? "message" : "idle",
+      sections:
+        sections || (reannounce ? panel.last?.extra.sections : undefined),
       blockers,
       ...(statusGroup(value) === "submitted"
         ? {
@@ -504,6 +510,10 @@ export function statusPresenter(context, { canFill = true } = {}) {
     });
   };
   present.phase = () => current;
+  present.canRecheck = () =>
+    fillable() &&
+    !verification() &&
+    canRecheckSection(current, panel.last?.extra.sections);
   // ready: recognized and waiting for 开始; started; paused: waiting for 继续.
   present.run = (state, handler) => {
     panel.run = state;
@@ -624,7 +634,8 @@ async function applicationState(config, entering) {
         ? new URL(document.referrer).origin
         : "",
   });
-  if (read?.state) return read;
+  if (!read) throw Error("申请队列暂时不可用");
+  if (read.state) return read;
   if (!read?.fromJobs || config?.autofillSettings?.autoStart === false)
     return { state: "ready" };
   const started = await send({ ...message, action: "start" });
@@ -820,7 +831,8 @@ export async function startPage(
       );
       return true;
     }
-    if (!config?.enabled) {
+    if (!config) throw Error("暂时读不到插件设置");
+    if (!config.enabled) {
       void present("autofill-off");
       return true;
     }
@@ -847,9 +859,17 @@ export async function startPage(
     }
     // Every frame of the tab follows the change (watchPage restarts it):
     // pausing ends this lifecycle with its runs, waits and watchers; starting
-    // or continuing begins a new one that reads the page as it now stands. As
-    // in any run, only replace bindings overwrite a value.
+    // or continuing begins a new one that reads the page as it now stands.
     present.run(run, async (action) => {
+      // A held section never paused the application queue. Re-read this
+      // document with the existing recovery rules, without another start.
+      if (
+        action === "resume" &&
+        run === "started" &&
+        restart &&
+        present.canRecheck()
+      )
+        return restart(true);
       if (!runActions[action]?.includes(run) || !restart)
         throw Error("当前操作不可用");
       await send({ type: "jobs:application-run", action });
@@ -887,8 +907,8 @@ export async function startPage(
           config.accountSettings.siteKey,
         )
       : undefined;
-    if (config.accountSettings?.watchLogin)
-      watchAccountSuccess(context.signal);
+    if (context.isInvalid) return true;
+    if (config.accountSettings?.watchLogin) watchAccountSuccess(context.signal);
     const options = {
       ctx: context,
       setMessage: present,
@@ -901,7 +921,7 @@ export async function startPage(
         accountPassword: localAccount?.accountPassword || "",
         accountVersion: localAccount?.accountVersion || 0,
       },
-      getProfile: jobsGetProfile,
+      getProfile: pageProfileReader(context, present),
       jobsRecovery: recovery,
       entering,
       entryStage,
@@ -920,7 +940,9 @@ export async function startPage(
     if (context.isInvalid) return true;
     await present(error.message);
     if (!adapterStarted) return null;
-    if (recovery) context.abort("recovery unavailable");
+    // Keep the explicit pause/start controls alive. Replaying a partially
+    // executed adapter on the next worker wakeup could submit twice.
+    return "blocked";
   }
   return true;
 }
@@ -953,23 +975,25 @@ function restoreSubmissionStatus(context, present) {
 // domains. It watches late framework mounts and native SPA navigation.
 export function watchPage() {
   let context = lifecycle();
-  let started = false,
-    starting = false,
+  let state = "watching",
     url = location.href,
-    waitingForRetry = false,
     automaticRetries = 0,
     retryTimer,
     recovery = globalThis.__jobsRecoveryStart === true;
   const launch = async () => {
     const attempt = context;
-    starting = true;
+    state = "starting";
     try {
       const result = await startPage(attempt, recovery, restart);
       // An earlier attempt can finish after a pause/restart replaced it.
       if (context !== attempt || attempt.isInvalid) return;
-      started = result === true;
-      waitingForRetry = result === null;
-      if (waitingForRetry && automaticRetries++ === 0) {
+      state =
+        result === true
+          ? "ready"
+          : result === null
+            ? "waiting"
+            : result || "watching";
+      if (state === "waiting" && automaticRetries++ === 0) {
         // One backoff for a transient startup read, then only recovery activity.
         // DOM mutations (including the error UI) cannot create a retry loop.
         retryTimer = window.setTimeout(() => {
@@ -978,9 +1002,9 @@ export function watchPage() {
         }, 1000);
       }
     } finally {
-      if (context === attempt) {
-        starting = false;
-        if (started) void syncJobDetails(context).catch(() => {});
+      if (context === attempt && !attempt.isInvalid) {
+        if (state === "starting") state = "blocked";
+        if (state === "ready") void syncJobDetails(context).catch(() => {});
       }
     }
   };
@@ -993,37 +1017,40 @@ export function watchPage() {
       Object.assign(event, { newUrl: new URL(url) });
       window.dispatchEvent(event);
     }
-    if (started) {
+    if (allowRetry) context.retryProfile?.();
+    if (state === "ready") {
       void syncJobDetails(context).catch(() => {});
       return;
     }
-    if (starting || (waitingForRetry && !allowRetry)) return;
-    if (waitingForRetry) {
+    if (state === "starting" || state === "blocked") return;
+    if (state === "waiting") {
+      if (!allowRetry) return;
       // Dispose the failed attempt's status listeners and observers first.
       context.abort("startup retry");
       context = lifecycle();
-      waitingForRetry = false;
       attach();
     }
     return launch();
   };
-  // An entry can navigate again before its startup finishes. Each launch
-  // owns its context; an already-valid context suppresses duplicate reconnects.
-  const reconnect = (recover = true) => {
-    if (!context.isInvalid) return Promise.resolve();
-    context = lifecycle();
-    started = false;
-    starting = false;
-    waitingForRetry = false;
-    automaticRetries = 0;
-    recovery = recover;
-    attach();
-    return launch();
+  // A live hook may still be waiting for its first successful settings read.
+  const reconnect = async (recover = true) => {
+    if (context.isInvalid) {
+      context = lifecycle();
+      automaticRetries = 0;
+      recovery = recover;
+      attach();
+      await launch();
+    } else if (state === "waiting") {
+      await inspect(true);
+    } else context.retryProfile?.();
+    return state;
   };
   // A start, pause or continue replaces the page's lifecycle in place.
-  const restart = () => {
+  const restart = (recheck = false) => {
+    const resume =
+      recheck || context.run === "paused" || context.run === "handed-off";
     context.abort("application-run");
-    return reconnect(false);
+    return reconnect(resume);
   };
   // The tab's application started, paused or continued, here or in another
   // of its frames: a frame that reached the run gate restarts to follow it.
@@ -1047,7 +1074,7 @@ export function watchPage() {
     )
       return;
     reconnect().then(
-      () => reply({ ok: !context.isInvalid }),
+      (state) => reply({ ok: state === "ready", state }),
       (error) => reply({ error: error.message }),
     );
     return true;
@@ -1063,7 +1090,7 @@ export function watchPage() {
   };
   const observer = new MutationObserver((records) => {
     if (
-      !started ||
+      state === "watching" ||
       location.href !== url ||
       records.some((record) => {
         const node =

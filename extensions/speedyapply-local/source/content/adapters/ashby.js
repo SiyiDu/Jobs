@@ -71,36 +71,37 @@ async function ashbyFillApplication(profile, canProceed = () => true) {
     contactData,
     websiteData: websiteData ?? {},
   });
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
+
   const label = (keyword) =>
     `//label[contains(${jobsLowercaseXPath(`text()`)},'${keyword}')]`;
   const link = (keyword) =>
     jobsFindXPath(
       `${label(keyword)}/following-sibling::input | ${label(keyword)}/following-sibling::*//input`,
     );
-  await section(`contact`, () =>
-    JobsFormPipeline.bind(
-      [
-        person.fullName(() =>
-          document.querySelector(`#_systemfield_name:not([disabled])`),
+
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind(
+          [
+            person.fullName(() =>
+              document.querySelector(`#_systemfield_name:not([disabled])`),
+            ),
+            person.email(() => document.querySelector(`#_systemfield_email`)),
+            person.phone(() => document.querySelector(`[type='tel']`)),
+            person.linkedin(() => link(`linkedin`)),
+            person.github(() => link(`github`)),
+          ],
+          { canProceed },
         ),
-        person.email(() => document.querySelector(`#_systemfield_email`)),
-        person.phone(() => document.querySelector(`[type='tel']`)),
-        person.linkedin(() => link(`linkedin`)),
-        person.github(() => link(`github`)),
-      ],
-      { canProceed },
-    ),
-  );
-  // Location captions can ask for a country or a preferred workplace. The
-  // shared answer stage reads the complete question and description.
-  await section(`disclosures`, () => ashbyFillDisclosures(profile, canProceed));
-  return section(
-    `resume`,
-    () =>
-      profile.resumeData?.resumeBase64 &&
-      jobsUploadResume(profile.resumeData, `#_systemfield_resume`),
+      // Location captions can ask for a country or a preferred workplace. The
+      // shared answer stage reads the complete question and description.
+      disclosures: () => ashbyFillDisclosures(profile, canProceed),
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        jobsUploadResume(profile.resumeData, `#_systemfield_resume`),
+    },
+    canProceed,
   );
 }
 // Veteran status goes through the shared question entrance, which tells

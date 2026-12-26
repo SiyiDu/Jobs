@@ -117,6 +117,21 @@ test("TikTok never clears existing entries when a fresh attachment is parsed int
   assert.ok(original.isConnected);
 });
 
+test("TikTok does not guess which role belongs to a partial row for the same employer", async (t) => {
+  const draft =
+    '<div class="resumeEditForm-item"><input id="company0" value="Alpha"><input id="title0"></div>';
+  const p = await application(t, { draft });
+  const outcome = await p.run({
+    jobData: [
+      { company: "Alpha", jobTitle: "Analyst" },
+      { company: "Alpha", jobTitle: "Writer" },
+    ],
+  });
+  assert.equal(outcome?.historySection, "experience");
+  assert.equal(p.form.querySelector("#title0").value, "");
+  assert.equal(p.form.querySelectorAll(".resumeEditForm-item").length, 1);
+});
+
 test("TikTok does not put a Profile job title into a restored row for a different employer", async (t) => {
   const draft =
     '<div class="resumeEditForm-item"><input id="company0" value="Prior employer"><input id="title0"></div>';

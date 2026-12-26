@@ -412,8 +412,24 @@ test("Oracle resumes a matching education editor and adds only missing employmen
       { company: "Missing Co", jobTitle: "Developer" },
     ],
   };
-  assert.equal(await f.w.oracleFillHistory(f.root, profile, () => true), true);
+  const stages = [];
+  const current = () => true;
+  const result = await f.w.JobsFormPipeline.within(
+    {
+      root: f.root,
+      canProceed: current,
+      onSection: (name, state) => stages.push([name, state]),
+    },
+    () => f.w.oracleFillHistory(f.root, profile, current),
+  );
+  assert.equal(result, true);
   assert.deepEqual(calls, ["Example University", "Missing Co"]);
+  assert.deepEqual(stages, [
+    ["education", "running"],
+    ["education", "checked"],
+    ["experience", "running"],
+    ["experience", "checked"],
+  ]);
   assert.equal(await f.w.oracleFillHistory(f.root, profile, () => true), true);
   assert.equal(calls.length, 2);
 });

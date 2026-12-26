@@ -234,6 +234,28 @@ body {
 .panel-next {
   margin: 0;
 }
+.panel-steps {
+  width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.panel-steps summary {
+  width: fit-content;
+  cursor: var(--cursor-interactive, pointer);
+  padding-block: 4px;
+}
+.panel-steps li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 3px;
+  color: var(--muted);
+}
+.panel-steps li[data-state="running"],
+.panel-steps li[data-state="held"] {
+  color: var(--foreground);
+  font-weight: 600;
+}
 .panel-task-body {
   display: flex;
   flex-direction: column;

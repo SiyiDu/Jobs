@@ -8,6 +8,7 @@ import {
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { confirmResume } from "../../../src/custom/upload-completion.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
@@ -39,22 +40,6 @@ async function ripplingRunApplication(options) {
     async ([form]) => {
       void jobsReportJobTitle(ripplingReadApplication().jobTitle);
       const profile = await getProfile();
-      if (profile.resumeData?.resumeBase64) {
-        setMessage(`uploading-resume`);
-        jobsUploadResume(
-          profile.resumeData,
-          `input[data-testid='input-resume']`,
-        );
-        // Rippling parses the resume behind an alert; filling starts once it is gone.
-        await JobsDOMWait.until(
-          () => document.querySelector(`[role='alert']`),
-          { timeout: 10000 },
-        );
-        await JobsDOMWait.until(
-          () => !document.querySelector(`[role='alert']`),
-          { timeout: 30000 },
-        );
-      }
       await jobsMountManualAnswerControls(context, [
         [
           `//form//div[@data-testid='field']//textarea`,
@@ -77,35 +62,61 @@ async function ripplingRunApplication(options) {
         setMessage,
         ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.rippling.formSubmit,
-        fill: (current) => ripplingFillApplication(profile, current),
+        fill: (current) => ripplingFillApplication(profile, current, form),
       });
     },
   );
 }
-async function ripplingFillApplication(profile, canProceed = () => true) {
+async function ripplingFillApplication(
+  profile,
+  canProceed = () => true,
+  form = document,
+) {
   const person = profileFields(profile);
   const locales = [
     document.documentElement.lang,
     ...navigator.languages,
     globalThis.chrome?.i18n?.getUILanguage?.() || "",
   ];
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  await section(`contact`, () =>
-    JobsFormPipeline.bind([
-      person.firstName(`input[data-input='first_name']`),
-      person.lastName(`input[data-input='last_name']`),
-      person.email(`input[data-input='email']`),
-      person.phone(`input[data-input='phone_number']`),
-      addressFields(profile.addressData, locales).location(
-        `[data-testid='location'] input`,
-      ),
-      person.linkedin(`input[data-input='linkedin_link']`),
-      person.website(`input[data-input='website_link']`),
-    ]),
-  );
-  await section(`disclosures`, () =>
-    ripplingFillDisclosures(profile.employmentData),
+
+  return JobsFormPipeline.sections(
+    {
+      resume: async () => {
+        const input = /** @type {HTMLInputElement|null} */ (
+          form.querySelector('input[data-testid="input-resume"]')
+        );
+        const file = profile.resumeData;
+        if (!input || !file?.resumeBase64) return false;
+        const parsing = () => form.querySelector('[role="alert"]');
+        if (!input.files?.length && !parsing()) {
+          const result = await jobsUploadResume(file, () => input);
+          if (result?.hold) return result;
+          await JobsDOMWait.until(() => !canProceed() || parsing(), {
+            timeout: 10000,
+          });
+        }
+        return confirmResume(
+          input,
+          () => !parsing() && input.files?.[0]?.name === file.fileName,
+          canProceed,
+          { root: form },
+        );
+      },
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`input[data-input='first_name']`),
+          person.lastName(`input[data-input='last_name']`),
+          person.email(`input[data-input='email']`),
+          person.phone(`input[data-input='phone_number']`),
+          addressFields(profile.addressData, locales).location(
+            `[data-testid='location'] input`,
+          ),
+          person.linkedin(`input[data-input='linkedin_link']`),
+          person.website(`input[data-input='website_link']`),
+        ]),
+      disclosures: () => ripplingFillDisclosures(profile.employmentData),
+    },
+    canProceed,
   );
 }
 async function ripplingFillDisclosures(employment) {
@@ -135,44 +146,53 @@ function ripplingReadApplication() {
 async function ripplingLegacyFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
   const geo = addressFields(profile.addressData);
-  await JobsFormPipeline.bind([
-    person.firstName(`#user\\.first_name`),
-    person.lastName(`#user\\.last_name`),
-    person.email(`#user\\.email`),
+  return JobsFormPipeline.sections(
     {
-      name: "phone",
-      find: `#user\\.phone`,
-      answer:
-        profile.contactData.phoneNumber &&
-        `1` + profile.contactData.phoneNumber,
-    },
-    geo.address1(`input#user\\.address1`),
-    geo.address2(`#user\\.address2`),
-    geo.city(`#user\\.city`),
-    geo.postalCode(`#user\\.zip`, { name: "zip" }),
-    // The state list is loaded for the chosen country.
-    geo.country(() => document.getElementById(`user.country`), {
-      after: () =>
-        JobsFormPipeline.settled(
-          document.querySelector(JobsPlatformConfig.structure.rippling.root) ||
-            document.body,
-          { canProceed },
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`#user\\.first_name`),
+          person.lastName(`#user\\.last_name`),
+          person.email(`#user\\.email`),
+          {
+            name: "phone",
+            find: `#user\\.phone`,
+            answer:
+              profile.contactData.phoneNumber &&
+              `1` + profile.contactData.phoneNumber,
+          },
+          geo.address1(`input#user\\.address1`),
+          geo.address2(`#user\\.address2`),
+          geo.city(`#user\\.city`),
+          geo.postalCode(`#user\\.zip`, { name: "zip" }),
+          // The state list is loaded for the chosen country.
+          geo.country(() => document.getElementById(`user.country`), {
+            after: () =>
+              JobsFormPipeline.settled(
+                document.querySelector(
+                  JobsPlatformConfig.structure.rippling.root,
+                ) || document.body,
+                { canProceed },
+              ),
+          }),
+          geo.state(() => document.getElementById(`user.state`)),
+          person.linkedin(`#user\\.linkedin_url`),
+        ]),
+      resume: () =>
+        profile.resumeData?.resumeBase64 &&
+        jobsUploadResume(
+          profile.resumeData,
+          `input.dz-hidden-input:nth-of-type(2)`,
         ),
-    }),
-    geo.state(() => document.getElementById(`user.state`)),
-    person.linkedin(`#user\\.linkedin_url`),
-  ]);
-  profile.resumeData?.resumeBase64 &&
-    jobsUploadResume(
-      profile.resumeData,
-      `input.dz-hidden-input:nth-of-type(2)`,
-    );
-  await JobsFormPipeline.bind([
-    consentField(
-      "disclosure-agree",
-      `#gdpr_disclosure_agree,#disclosure_agree`,
-    ),
-  ]);
+      consent: () =>
+        JobsFormPipeline.bind([
+          consentField(
+            "disclosure-agree",
+            `#gdpr_disclosure_agree,#disclosure_agree`,
+          ),
+        ]),
+    },
+    canProceed,
+  );
 }
 async function ripplingLegacyTrackApplication(record = true) {
   const jobLink = window.location.href,

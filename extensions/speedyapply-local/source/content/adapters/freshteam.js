@@ -58,15 +58,16 @@ async function freshteamRunApplication({
               form.querySelector("label#uploadValue")?.textContent.trim() ===
               file.fileName;
             const uploaded =
-              input &&
-              (await captureResumePrefill(() =>
-                awaitUpload(
-                  input,
-                  () => jobsUploadResume(file, () => input),
-                  { success },
-                  { canProceed },
-                ),
-              ));
+              success() ||
+              (input &&
+                (await captureResumePrefill(() =>
+                  awaitUpload(
+                    input,
+                    () => jobsUploadResume(file, () => input),
+                    { success },
+                    { canProceed },
+                  ),
+                )));
             if (!uploaded || uploaded.hold)
               return {
                 hold: "resume_upload_unconfirmed",
@@ -81,97 +82,96 @@ async function freshteamRunApplication({
 }
 async function freshteamFillApplication(profile, canProceed = () => true) {
   const person = profileFields(profile);
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  await section(`contact`, () =>
-    JobsFormPipeline.bind([
-      person.firstName(`#applicant_lead_attributes\\[first_name\\]`),
-      person.lastName(`#applicant_lead_attributes\\[last_name\\]`),
-      person.email(`#applicant_lead_attributes\\[email\\]`),
-      person.phone(`#applicant_lead_attributes\\[mobile\\]`, {
-        name: "mobile",
-      }),
-      person.phone(`#applicant_lead_attributes\\[phone\\]`),
-    ]),
-  );
-  await section(`websites`, () =>
-    freshteamFillWebsites(profile.websiteData, canProceed),
-  );
-  await section(`employment`, () =>
-    freshteamAddEntries(
-      `Add Employer`,
-      `employer-group`,
-      profile.jobData,
-      (entry, group) => {
-        const recordFields = historyFields(entry);
-        const field = (tag, name) =>
-          `${group}//${tag}[@name='applicant[lead_attributes][positions_attributes][][${name}]']`;
-        return [
-          recordFields.title(field(`input`, `title`)),
-          recordFields.company(field(`input`, `company`)),
-          {
-            name: "summary",
-            find: field(`textarea`, `summary`),
-            answer: entry.description?.substring(0, 255),
-          },
-          {
-            name: "start-date",
-            find: field(`input`, `start_date`),
-            answer:
-              entry.startDate &&
-              jobsFormatHistoryDate(entry.startDate, `MMMM dd, yyyy`),
-          },
-          {
-            name: "end-date",
-            find: field(`input`, `end_date`),
-            answer: entry.currentlyWorkHere
-              ? undefined
-              : jobsFormatHistoryDate(entry.endDate, `MMMM dd, yyyy`),
-          },
-          recordFields.current(field(`input`, `is_current`)),
-        ];
-      },
-      canProceed,
-    ),
-  );
-  await section(`education`, () =>
-    freshteamAddEntries(
-      `Add Education`,
-      `education-group`,
-      profile.educationData,
-      (entry, group) => {
-        const recordFields = historyFields(entry);
-        const { attending, attendanceEnd } = educationHistory(entry);
-        const field = (name) =>
-          `${group}//input[@name='applicant[lead_attributes][qualifications_attributes][][${name}]']`;
-        return [
-          recordFields.degree(field(`degree`)),
-          recordFields.major(field(`field_of_study`), {
-            name: "field-of-study",
+
+  return JobsFormPipeline.sections(
+    {
+      contact: () =>
+        JobsFormPipeline.bind([
+          person.firstName(`#applicant_lead_attributes\\[first_name\\]`),
+          person.lastName(`#applicant_lead_attributes\\[last_name\\]`),
+          person.email(`#applicant_lead_attributes\\[email\\]`),
+          person.phone(`#applicant_lead_attributes\\[mobile\\]`, {
+            name: "mobile",
           }),
-          recordFields.school(field(`school_name`)),
-          {
-            name: "start-date",
-            find: field(`start_date`),
-            answer:
-              entry.startDate &&
-              jobsFormatHistoryDate(entry.startDate, `MMMM dd, yyyy`),
+          person.phone(`#applicant_lead_attributes\\[phone\\]`),
+        ]),
+      websites: () => freshteamFillWebsites(profile.websiteData, canProceed),
+      employment: () =>
+        freshteamAddEntries(
+          `Add Employer`,
+          `employer-group`,
+          profile.jobData,
+          (entry, group) => {
+            const recordFields = historyFields(entry);
+            const field = (tag, name) =>
+              `${group}//${tag}[@name='applicant[lead_attributes][positions_attributes][][${name}]']`;
+            return [
+              recordFields.title(field(`input`, `title`)),
+              recordFields.company(field(`input`, `company`)),
+              {
+                name: "summary",
+                find: field(`textarea`, `summary`),
+                answer: entry.description?.substring(0, 255),
+              },
+              {
+                name: "start-date",
+                find: field(`input`, `start_date`),
+                answer:
+                  entry.startDate &&
+                  jobsFormatHistoryDate(entry.startDate, `MMMM dd, yyyy`),
+              },
+              {
+                name: "end-date",
+                find: field(`input`, `end_date`),
+                answer: entry.currentlyWorkHere
+                  ? undefined
+                  : jobsFormatHistoryDate(entry.endDate, `MMMM dd, yyyy`),
+              },
+              recordFields.current(field(`input`, `is_current`)),
+            ];
           },
-          {
-            name: "end-date",
-            find: field(`end_date`),
-            answer: jobsFormatHistoryDate(attendanceEnd, `MMMM dd, yyyy`),
+          canProceed,
+        ),
+      education: () =>
+        freshteamAddEntries(
+          `Add Education`,
+          `education-group`,
+          profile.educationData,
+          (entry, group) => {
+            const recordFields = historyFields(entry);
+            const { attending, attendanceEnd } = educationHistory(entry);
+            const field = (name) =>
+              `${group}//input[@name='applicant[lead_attributes][qualifications_attributes][][${name}]']`;
+            return [
+              recordFields.degree(field(`degree`)),
+              recordFields.major(field(`field_of_study`), {
+                name: "field-of-study",
+              }),
+              recordFields.school(field(`school_name`)),
+              {
+                name: "start-date",
+                find: field(`start_date`),
+                answer:
+                  entry.startDate &&
+                  jobsFormatHistoryDate(entry.startDate, `MMMM dd, yyyy`),
+              },
+              {
+                name: "end-date",
+                find: field(`end_date`),
+                answer: jobsFormatHistoryDate(attendanceEnd, `MMMM dd, yyyy`),
+              },
+              {
+                name: "current",
+                find: field(`is_current`),
+                checked: attending,
+              },
+              recordFields.gpa(field(`grade`), { name: "grade" }),
+            ];
           },
-          {
-            name: "current",
-            find: field(`is_current`),
-            checked: attending,
-          },
-          recordFields.gpa(field(`grade`), { name: "grade" }),
-        ];
-      },
-      canProceed,
-    ),
+          canProceed,
+        ),
+    },
+    canProceed,
   );
 }
 // Structure: one link row per website; the first exists, the others are added.
