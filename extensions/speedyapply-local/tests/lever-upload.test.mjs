@@ -45,6 +45,7 @@ test("Lever follows a replaced form during Profile loading and preserves parsed 
       ? { data: { id: "fixture", profile: current } }
       : send(message);
   await h.w.leverRunApplication({
+    jobsAdapterId: "lever",
     ctx,
     getProfile: async () => {
       if (form.isConnected) form.replaceWith(next);
@@ -75,11 +76,6 @@ test("Lever follows a replaced form during Profile loading and preserves parsed 
   assert.ok(!h.notes.some((event) => event.type === "auto_binding_failed"));
 });
 
-const markers = {
-  working: ".resume-upload-working",
-  success: ".resume-upload-success",
-  failure: ".resume-upload-failure,.resume-upload-oversize",
-};
 const profile = {
   resumeData: { resumeBase64: "JVBERg==", fileName: "Synthetic.pdf" },
   nameData: {},
@@ -111,7 +107,7 @@ function fixture() {
     items = { add: (file) => this.files.push(file) };
   };
   const show = (kind, shown) => {
-    root.querySelector(markers[kind]).hidden = !shown;
+    root.querySelector(".resume-upload-" + kind).hidden = !shown;
   };
   const begin = () => {
     show("success", false);
@@ -178,16 +174,41 @@ test("the real Lever adapter waits for resume parsing before selecting location"
   }
 });
 
+test("Lever keeps a person's replacement file even if the previous upload succeeds", async () => {
+  const f = fixture();
+  try {
+    const file = new f.w.File(["profile"], "Resume.pdf");
+    const replacement = new f.w.File(["personal edit"], "Resume.pdf");
+    let starts = 0;
+    const result = await f.w.leverUpload(
+      f.uploadInput,
+      () => {
+        starts++;
+        f.uploadInput.files = [file];
+        f.begin();
+        f.w.setTimeout(() => {
+          f.uploadInput.files = [replacement];
+          f.show("working", false);
+          f.show("success", true);
+        }, 5);
+      },
+      { file, timeout: 200 },
+    );
+    assert.equal(starts, 1);
+    assert.equal(result.manualReview, true);
+    assert.equal(f.uploadInput.files[0], replacement);
+  } finally {
+    f.close();
+  }
+});
+
 test("an idle parser without a fresh receipt remains unconfirmed", async () => {
   const f = fixture();
   try {
     f.show("success", true);
-    const result = await f.w.awaitUpload(
-      f.uploadInput,
-      () => f.uploadInput,
-      markers,
-      { timeout: 25 },
-    );
+    const result = await f.w.leverUpload(f.uploadInput, () => f.uploadInput, {
+      timeout: 25,
+    });
     assert(result.hold);
     assert.equal(f.requests.length, 0);
   } finally {

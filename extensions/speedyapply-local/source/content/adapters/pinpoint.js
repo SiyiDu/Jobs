@@ -1,3 +1,4 @@
+import { runSinglePage } from "../shared/single-page.js";
 import {
   confirmResume,
   resumePending,
@@ -11,7 +12,6 @@ import {
 import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import {
   pinpointPosting,
@@ -19,23 +19,16 @@ import {
   pinpointAttached,
 } from "../../../src/custom/pinpoint-site.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForXPathNodesWithRetry,
-  jobsWatchXPathPresence,
-  jobsFormNavigation,
 } from "../shared/dom-controls.js";
 // The Pinpoint form runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI
 // for remaining required answers and review.
-async function pinpointRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
+function pinpointRunApplication(options) {
+  const { autofillSettings, ctx: context } = options;
   if (autofillSettings.saveApplications)
     jobsTrackSubmitAttempt(
       JobsPlatformConfig.structure.pinpoint.steps.controls,
@@ -51,33 +44,26 @@ async function pinpointRunApplication({
       },
       context.signal,
     );
-  jobsWatchXPathPresence(
-    JobsPlatformConfig.structure.pinpoint.rootXPath,
-    async (form) => {
+
+  return runSinglePage(options, {
+    prepare: async (form, canProceed) => {
       void jobsReportJobTitle(pinpointReadApplication().jobTitle);
-      const profile = await getProfile();
       // The questions block mounts behind a suspense fallback.
       await jobsWaitForXPathNodesWithRetry(
         `//fieldset[@id='application-fieldset-questions'][not(.//div[contains(@class, 'react-suspense-fallback')])]`,
       );
-      await jobsMountManualAnswerControls(context, [
-        [`//textarea[@id='personal-summary']`, `preceding-sibling::label`],
-        [
-          `//fieldset[@id='application-fieldset-questions']//textarea`,
-          `../../../../label`,
-        ],
-      ]);
-      await JobsFormPipeline.settled(form);
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        ...jobsFormNavigation("pinpoint", form, autofillSettings),
-        fill: (current) => pinpointFillApplication(profile, current, form),
-      });
+      if (canProceed()) await JobsFormPipeline.settled(form, { canProceed });
     },
-    () => setMessage(null),
-  );
+    onAbsent: () => options.setMessage(null),
+    fill: pinpointFillApplication,
+    manualControls: [
+      [`//textarea[@id='personal-summary']`, `preceding-sibling::label`],
+      [
+        `//fieldset[@id='application-fieldset-questions']//textarea`,
+        `../../../../label`,
+      ],
+    ],
+  });
 }
 async function pinpointResume(profile, canProceed, form) {
   const find = () => form.querySelector(pinpointCvSelector);
@@ -116,18 +102,12 @@ async function pinpointFillApplication(
   form = document,
 ) {
   const person = profileFields(profile);
-  const pending = await JobsFormPipeline.section(
-    "resume",
-    () => pinpointResume(profile, canProceed, form),
-    { canProceed },
-  );
-  if (pending || !canProceed()) return pending;
-
   const address = profile.addressData;
   const geo = addressFields(address);
 
   return JobsFormPipeline.sections(
     {
+      resume: () => pinpointResume(profile, canProceed, form),
       contact: () =>
         JobsFormPipeline.bind([
           person.firstName(`#application_form_application_first_name`),

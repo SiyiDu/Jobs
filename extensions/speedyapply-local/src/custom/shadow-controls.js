@@ -304,6 +304,13 @@ function describe(node) {
           item.getAttribute("aria-invalid") === "true" ||
           (item.willValidate &&
             !item.validity.valid &&
+            // A dropzone clears its picker on save. The required check
+            // uses the attached file above, even when the picker is empty.
+            !(
+              p.type === "file" &&
+              item.validity.valueMissing &&
+              !item.validity.customError
+            ) &&
             !(p.type === "autocomplete" && raw && item.validity.valueMissing)),
       ),
     disabled: group.some(

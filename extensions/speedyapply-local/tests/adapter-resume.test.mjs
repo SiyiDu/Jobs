@@ -111,40 +111,61 @@ test("a held editor finishes after review before the next section runs", async (
   assert.deepEqual(calls, ["open", "save", "next"]);
 });
 
-// Re-enter through the actual site watchers with a fresh extension context.
-async function visit(
-  t,
-  site,
-  html,
-  jobsRecovery,
-  boundProfile = history,
-  autoSubmit = true,
-) {
-  const h = await adapterPage(t, {
-    site,
-    html,
-    boundProfile,
-    waitCap: 4500,
-    url:
-      site === "workday"
-        ? "https://fixture.wd1.myworkdayjobs.com/en-US/careers/job/Role_R1/apply"
-        : "https://boards.greenhouse.io/fixture/jobs/123",
+test("SEEK stops before saving personal details or changing documents if the step changes", async (t) => {
+  const { w, doc } = await adapterPage(t, {
+    site: "seek",
+    html: '<form><button type="button" data-testid="save-personal-details">Save</button></form>',
   });
-  const { w, doc } = h;
-  let adds = 0,
-    clicks = 0;
+  let live = true;
+  const calls = [];
+  w.JobsFormPipeline = {
+    ...w.JobsFormPipeline,
+    bind: async ([field]) => {
+      calls.push(field.name);
+      live = false;
+    },
+  };
+  doc.querySelector("button").onclick = () => calls.push("save");
+  w.jobsUploadResume = () => calls.push("upload");
+  await w.seekFillDocumentsPage(
+    {
+      ...profile,
+      resumeData: { fileName: "Original.pdf", resumeBase64: "JVBERg==" },
+    },
+    () => live,
+  );
+  assert.equal(calls.length, 1, calls.join(", "));
+});
+
+test("SEEK selects a saved resume by name and skips the upload", async (t) => {
+  const { w, doc, fill, notes } = await adapterPage(t, {
+    site: "seek",
+    html: '<form><label>Resume<select data-testid="select-input"><option value="">Select</option><option value="1">Other.pdf</option><option value="2">Original.pdf</option></select></label><input id="resume-fileFile" type="file"></form>',
+  });
+  const current = {
+    ...profile,
+    resumeData: { fileName: "Original.pdf", resumeBase64: "JVBERg==" },
+  };
+  let uploads = 0;
+  w.jobsUploadResume = () => uploads++;
+  await fill((page, live) => page.seekFillDocumentsPage(current, live), {
+    current,
+  });
+  assert.equal(doc.querySelector("select").value, "2");
+  assert.equal(uploads, 0);
+  assert.equal(
+    notes.filter(
+      (n) => n.type === "auto_section_finished" && n.detail === "resume",
+    ).length,
+    1,
+  );
+});
+
+// Re-enter through the actual site watchers with a fresh extension context.
+async function runSite(h, site, jobsRecovery, boundProfile, autoSubmit) {
+  const { w } = h;
   const reasons = [],
     reports = [];
-  const add = doc.querySelector("#add");
-  if (add)
-    add.onclick = () => {
-      adds++;
-      add.insertAdjacentHTML(
-        "beforebegin",
-        work(doc.querySelectorAll('[data-automation-id="company"]').length + 1),
-      );
-    };
-  doc.querySelector("#go,#submit_app").onclick = () => clicks++;
   await w[site + "RunApplication"](
     w.JobsAutomatic.observe({
       jobsRecovery,
@@ -167,6 +188,47 @@ async function visit(
       { timeout: 4500, interval: 20 },
     ),
     JSON.stringify(h.phases),
+  );
+  return { reasons, reports };
+}
+
+async function visit(
+  t,
+  site,
+  html,
+  jobsRecovery,
+  boundProfile = history,
+  autoSubmit = true,
+) {
+  const h = await adapterPage(t, {
+    site,
+    html,
+    boundProfile,
+    waitCap: 4500,
+    url:
+      site === "workday"
+        ? "https://fixture.wd1.myworkdayjobs.com/en-US/careers/job/Role_R1/apply"
+        : "https://boards.greenhouse.io/fixture/jobs/123",
+  });
+  const { doc } = h;
+  let adds = 0,
+    clicks = 0;
+  const add = doc.querySelector("#add");
+  if (add)
+    add.onclick = () => {
+      adds++;
+      add.insertAdjacentHTML(
+        "beforebegin",
+        work(doc.querySelectorAll('[data-automation-id="company"]').length + 1),
+      );
+    };
+  doc.querySelector("#go,#submit_app").onclick = () => clicks++;
+  const { reasons, reports } = await runSite(
+    h,
+    site,
+    jobsRecovery,
+    boundProfile,
+    autoSubmit,
   );
   return {
     ...h,
@@ -314,3 +376,84 @@ test("legacy Greenhouse still holds an ambiguous job after losing the extension 
     assert.equal(h.requests.length, 0);
   }
 });
+
+// A reconnect restores the file and the site's receipt, never a cached step.
+for (const [site, url, html, acknowledge] of [
+  [
+    "freshteam",
+    "https://fixture.freshteam.com/jobs/123",
+    '<div id="applicant-form" style="display: block;"><input type="file" id="uploadFile"><label id="uploadValue">Other.pdf</label><form><input type="email" id="applicant_lead_attributes[email]"><button type="button">Submit</button></form></div>',
+    (doc) => (doc.querySelector("#uploadValue").textContent = "Original.pdf"),
+  ],
+  [
+    "breezy",
+    "https://fixture.breezy.hr/p/abc-engineer/apply",
+    '<form class="application-container"><div class="file-input-container"><input type="file" name="cResume"><div class="error-container">Invalid file</div></div><input type="email" name="cEmail"><button type="button" ng-click="apply()">Submit</button></form>',
+    (doc) => {
+      doc.querySelector(".error-container").outerHTML =
+        `<a ng-if="candidate.resume.file_name">Original.pdf</a><div class="resume"><span ng-if="!uploadingResume && candidate.resume.file_name">Attached</span></div>`;
+    },
+  ],
+]) {
+  test(
+    site +
+      " holds a conflicting upload, then rechecks the site's receipt without re-uploading",
+    async (t) => {
+      const current = {
+        ...profile,
+        educationData: [],
+        resumeData: { fileName: "Original.pdf", resumeBase64: "JVBERg==" },
+      };
+      for (const recovery of [false, true]) {
+        const h = await adapterPage(t, {
+          site,
+          url,
+          html,
+          boundProfile: current,
+        });
+        const { w, doc } = h;
+        const input = doc.querySelector('input[type="file"]');
+        const file = new w.File(
+          ["own"],
+          recovery ? "Original.pdf" : "Other.pdf",
+        );
+        Object.defineProperty(input, "files", {
+          value: [file],
+          writable: true,
+        });
+        let clicks = 0,
+          changes = 0;
+        input.onchange = () => changes++;
+        doc.querySelector("button").onclick = () => clicks++;
+        if (recovery) acknowledge(doc);
+        const { reports, reasons } = await runSite(
+          h,
+          site,
+          recovery,
+          current,
+          !recovery,
+        );
+        const steps = reports.at(-1);
+        assert.equal(
+          steps?.find((s) => s.name === "resume")?.state,
+          recovery ? "checked" : "held",
+          JSON.stringify(h.phases),
+        );
+        if (!recovery) {
+          assert.ok(!steps.some((s) => s.state === "checked"));
+          assert.ok(
+            reasons.includes(
+              site === "freshteam" ? "resume_review" : "upload_failed",
+            ),
+          );
+        }
+        assert.equal(
+          h.value("input[type=email]"),
+          recovery ? current.contactData.email : "",
+        );
+        assert.equal(input.files[0], file);
+        assert.deepEqual([changes, clicks], [0, 0]);
+      }
+    },
+  );
+}

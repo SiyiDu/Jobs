@@ -1,5 +1,5 @@
 import { confirmResume } from "../../../src/custom/upload-completion.js";
-import { accountCredentials, accountFields } from "../shared/account-fields.js";
+import { jobsAccountStep, accountForm } from "../shared/account-fields.js";
 import {
   profileFields,
   addressFields,
@@ -28,14 +28,12 @@ import {
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
-  jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForXPathNodes,
   jobsWaitForXPathRemoval,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
-import { jobsAccountStep } from "../shared/application-steps.js";
 // A question's text box, found by its label's keywords.
 function eightfoldTextByLabel(keywords, ignore = []) {
   const label = `//div[(contains(@class, 'body-question-label') or contains(@class, 'apply-question-label-container')) and ${jobsKeywordXPathPredicate({ keywords, appearances: 1 })} ${jobsIgnoredKeywordXPathPredicate({ ignore })}]`;
@@ -179,7 +177,12 @@ function watchApplicationPrivacy(profile) {
   });
 }
 
-function watchCandidateAuthentication(context, account, settings, report) {
+function watchCandidateAuthentication(options) {
+  const {
+    ctx: context,
+    accountSettings: account,
+    setMessage: report,
+  } = options;
   const { visible } = controlVisibility(document);
   let lastModal, lastEmail;
   const inspect = () => {
@@ -198,24 +201,15 @@ function watchCandidateAuthentication(context, account, settings, report) {
     if (!email || !account?.accountEmail) return;
     // Fill the current email control. Continue can lead to a password, a code
     // or registration, so the visitor decides whether to press the button.
-    void jobsAccountStep({
-      ...accountCredentials(account),
+    void jobsAccountStep(options, {
       credentialFields: eightfoldAuthEmail,
       kind: "identify",
-      fill: (canProceed, onFields, writeOptions) =>
-        jobsFillAccount([accountFields(account).email(() => email)], {
-          canProceed,
-          onFields,
-          ...writeOptions,
-        }),
+      fill: accountForm((fields) => [fields.email(() => email)]),
       canProceed: () =>
         eightfoldVisibleAuth(document) === modal &&
         modal.querySelector(eightfoldAuthEmail) === email &&
         visible(email) &&
         !email.disabled,
-      settings,
-      report,
-      ctx: context,
     });
   };
   const observer = new MutationObserver(inspect);
@@ -258,19 +252,9 @@ function eightfoldAttachment(form, file, canProceed) {
   });
 }
 
-async function eightfoldRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  accountSettings,
-  ctx: context,
-}) {
-  watchCandidateAuthentication(
-    context,
-    accountSettings,
-    autofillSettings,
-    setMessage,
-  );
+async function eightfoldRunApplication(options) {
+  const { setMessage, getProfile, autofillSettings, ctx: context } = options;
+  watchCandidateAuthentication(options);
   const dropzone = `//div[contains(@class,'upload-resume-modal')]//div[@data-test-id='upload-resume-component-dropzone']`;
   jobsWaitForXPathNodes(dropzone).then(async ([zone]) => {
     const profile = await getProfile();

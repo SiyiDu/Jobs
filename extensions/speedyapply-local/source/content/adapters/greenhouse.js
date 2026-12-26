@@ -1,4 +1,8 @@
-import { confirmResume } from "../../../src/custom/upload-completion.js";
+import { runSinglePage } from "../shared/single-page.js";
+import {
+  confirmResume,
+  resumeReview,
+} from "../../../src/custom/upload-completion.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import {
   profileFields,
@@ -6,20 +10,17 @@ import {
   historyFields,
   disclosureFields,
 } from "../shared/profile-fields.js";
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitForCssNodes,
   jobsWatchXPathPresence,
 } from "../shared/dom-controls.js";
 import { jobsFormatProfileMonth } from "../shared/profile-format.js";
@@ -287,8 +288,7 @@ async function greenhouseUploadResume(resume, canProceed = () => true) {
     );
     return null;
   }
-  if (name() && name() !== resume.fileName)
-    return { hold: "Review the resume attachment", manualReview: true };
+  if (name() && name() !== resume.fileName) return resumeReview;
   return confirmResume(
     input,
     () => name() === resume.fileName && !busy(),
@@ -538,113 +538,57 @@ function greenhouseObserveConfirmation(context, setMessage, record) {
   );
 }
 
-async function greenhouseRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
+async function greenhouseRunApplication(options) {
+  const { setMessage, autofillSettings, ctx } = options;
   await greenhouseObserveConfirmation(
-    context,
+    ctx,
     setMessage,
     autofillSettings.saveApplications,
   );
   if (greenhouseConfirmationJobUrl()) return;
-  if (
-    document.querySelector(JobsPlatformConfig.structure.greenhouse.hostedRoot)
-  )
-    return greenhouseHostedRunApplication({
-      getProfile,
-      setMessage,
-      autofillSettings,
-    });
-  // Both Greenhouse forms run as one page pipeline: declared Profile facts
-  // and the question block by rule, then AI for remaining required answers,
-  // review and navigation. Filling starts once the page has loaded and the
-  // form's fields stop changing, not after a fixed delay.
-  const ready = async (form) => {
-    await JobsDOMWait.until(() => document.readyState === `complete`, {
-      root: document,
-      timeout: 5000,
-      interval: 100,
-    });
-    await JobsFormPipeline.settled(form);
-  };
-  (jobsWaitForCssNodes(JobsPlatformConfig.structure.greenhouse.olderRoot).then(
-    async () => {
-      const form = () =>
-        document.querySelector(
-          JobsPlatformConfig.structure.greenhouse.olderForm,
-        ) ||
-        document.querySelector(
-          JobsPlatformConfig.structure.greenhouse.olderRoot,
-        );
-      await ready(form());
-      const profile = await getProfile();
-      await jobsMountManualAnswerControls(context, [
-        [`//div[@id='custom_fields']//textarea`, `parent::label`],
-      ]);
-      jobsWatchXPathPresence(
-        `//textarea[@id='cover_letter_text']`,
-        async () =>
-          await jobsMountManualAnswerControls(context, [
-            [
-              `//textarea[@id='cover_letter_text']`,
-              `ancestor::fieldset//label`,
-            ],
-          ]),
+  const { hostedRoot, olderForm, olderRoot } =
+    JobsPlatformConfig.structure.greenhouse;
+  if (document.querySelector(hostedRoot))
+    return greenhouseHostedRunApplication(options);
+
+  // Both board layouts can replace the form during hydration. Pick the
+  // field bindings and receipt from the same live form.
+  const legacy = (form) => form.matches(olderForm) || form.matches(olderRoot);
+  return runSinglePage(options, {
+    prepare: async (form, canProceed) => {
+      await JobsDOMWait.until(
+        () => !canProceed() || document.readyState === "complete",
+        {
+          timeout: 5000,
+          interval: 100,
+        },
       );
-      await greenhouseLegacyTrackApplication(
-        Boolean(autofillSettings.saveApplications),
-      );
-      await JobsAutomatic.advance({
-        // Read the live root after the async startup work. Hydration can replace
-        // the original form while the Profile is being fetched.
-        root: form(),
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.greenhouse.olderSubmit,
-        fill: (current) => greenhouseLegacyFillApplication(profile, current),
-      });
+      if (canProceed()) await JobsFormPipeline.settled(form, { canProceed });
     },
-  ),
-    jobsWaitForCssNodes(JobsPlatformConfig.structure.greenhouse.root).then(
-      async () => {
-        const form = () =>
-          document.querySelector(JobsPlatformConfig.structure.greenhouse.root);
-        await ready(form());
-        const profile = await getProfile();
-        await jobsMountManualAnswerControls(context, [
-          [
-            `//div[contains(@class, 'application--questions')]//textarea`,
-            `preceding-sibling::label`,
-          ],
-        ]);
-        jobsWatchXPathPresence(
-          `//textarea[@id='cover_letter_text']`,
-          async () =>
-            await jobsMountManualAnswerControls(context, [
-              [
-                `//textarea[@id='cover_letter_text']`,
-                `ancestor::fieldset/legend/label`,
-              ],
-            ]),
-        );
-        await greenhouseTrackApplication(
-          () => setMessage(null),
-          Boolean(autofillSettings.saveApplications),
-        );
-        await JobsAutomatic.advance({
-          root: form(),
-          profile,
-          setMessage,
-          ...navigationStep(autofillSettings, "submit"),
-          selector: JobsPlatformConfig.structure.greenhouse.submit,
-          fill: (current) => greenhouseFillApplication(profile, current),
-        });
-      },
-    ));
+    manualControls: [
+      ["//div[@id='custom_fields']//textarea", "parent::label"],
+      [
+        "//div[contains(@class, 'application--questions')]//textarea",
+        "preceding-sibling::label",
+      ],
+    ],
+    track: (record, form) => {
+      const cover = "//textarea[@id='cover_letter_text']";
+      const label = legacy(form)
+        ? "ancestor::fieldset//label"
+        : "ancestor::fieldset/legend/label";
+      jobsWatchXPathPresence(cover, () =>
+        jobsMountManualAnswerControls(ctx, [[cover, label]]),
+      );
+      return legacy(form)
+        ? greenhouseLegacyTrackApplication(record)
+        : greenhouseTrackApplication(() => setMessage(null), record);
+    },
+    fill: (profile, current, form) =>
+      legacy(form)
+        ? greenhouseLegacyFillApplication(profile, current)
+        : greenhouseFillApplication(profile, current),
+  });
 }
 
 export {

@@ -109,6 +109,40 @@ function fixture(
     aiCalls: () => aiCalls,
   };
 }
+test("Breezy follows Next once when the questionnaire replaces fields in the same container", async (t) => {
+  const f = fixture(
+    t,
+    '<label>Email<input name="cEmail" type="email"></label>',
+    '<button type="button" ng-click="nextSection()">Next</button>',
+  );
+  let next = 0,
+    submit = 0;
+  const phases = [];
+  f.w.jobsFormatFullName = () => "Test Person";
+  f.w.jobsMountManualAnswerControls = async () => {};
+  const email = f.root.querySelector("[name=cEmail]");
+  f.root.querySelector("button").onclick = () => {
+    next++;
+    f.root.innerHTML =
+      '<label>Why us?<textarea required>My answer</textarea></label><button type="button" ng-click="apply()">Submit</button>';
+    f.root.querySelector("button").onclick = () => submit++;
+  };
+  await f.w.breezyRunApplication({
+    getProfile: async () => f.profile,
+    setMessage: (phase) => phases.push(phase),
+    autofillSettings: {
+      autoSubmit: false,
+      autoClickNextPage: true,
+      saveApplications: false,
+    },
+    ctx: {},
+  });
+  assert.equal(email.value, f.profile.contactData.email);
+  assert.deepEqual([next, submit], [1, 0]);
+  assert.equal(f.root.querySelector("textarea").value, "My answer");
+  assert.equal(phases.at(-1), "ready-submit");
+});
+
 test("missing answers and visible Breezy errors prevent automatic submission", async (t) => {
   const f = fixture(t);
   assert.equal(

@@ -50,8 +50,8 @@ async function passwordPage(
     return node ? Promise.resolve([node]) : new Promise(() => {});
   };
   let task;
-  const step = p.w.jobsAccountStep;
-  p.w.jobsAccountStep = (options) => (task = step(options));
+  const step = p.w.runAccountStep;
+  p.w.runAccountStep = (options) => (task = step(options));
   // The fixture page never answers a press; the step's wait runs on the
   // window's own clock.
   const run = (autoNext = true) =>

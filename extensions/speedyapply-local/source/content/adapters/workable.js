@@ -1,50 +1,22 @@
+import { runSinglePage } from "../shared/single-page.js";
 import { profileFields, historyFields } from "../shared/profile-fields.js";
-import { jobsWatchSteps } from "../shared/step-watcher.js";
 import { fillHistoryEditors } from "../shared/history-editor.js";
-import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
 import { JobsTextDateControls } from "../../../src/custom/text-date-controls.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsEnsureResume,
-  jobsFormNavigation,
-} from "../shared/dom-controls.js";
+import { jobsEnsureResume } from "../shared/dom-controls.js";
 // Each Workable form runs as one page pipeline: declared Profile facts and
 // history sections, then the rules, AI for remaining required answers,
 // review and navigation.
-async function workableRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
-  const posting = location.pathname;
-  jobsWatchSteps(
-    "workable",
-    async (form, live) => {
-      const current = () => live() && location.pathname === posting;
-      if (!current()) return;
-      const profile = await getProfile();
-      if (!current()) return;
-      await jobsMountManualAnswerControls(context, [
-        [`//form[@data-ui='application-form']//textarea`, `ancestor::label[1]`],
-      ]);
-      if (!current()) return;
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        canProceed: current,
-        ...jobsFormNavigation("workable", form, autofillSettings, "submit"),
-        fill: (go) => workableFillApplication(profile, go, form),
-      });
-    },
-    context,
-    (error) => reportFailure(setMessage, error),
-  );
+function workableRunApplication(options) {
+  return runSinglePage(options, {
+    pageKey: () => location.pathname,
+    fill: workableFillApplication,
+    manualControls: [
+      [`//form[@data-ui='application-form']//textarea`, `ancestor::label[1]`],
+    ],
+  });
 }
 async function workableFillApplication(
   profile,

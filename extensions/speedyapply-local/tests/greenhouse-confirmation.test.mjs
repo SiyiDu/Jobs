@@ -12,7 +12,6 @@ const source = await fixtureSource(
   {
     doubles: {
       "control-content": ["JobsPageSession"],
-      "source/content/shared/dom-controls.js": ["jobsWaitForCssNodes"],
     },
   },
 );
@@ -30,7 +29,6 @@ function page(
     phases = [],
     events = new Map(),
     queries = [],
-    formWaits = [],
     statusDetails = [];
   t.after(() => w.close());
   w.chrome = {
@@ -50,10 +48,6 @@ function page(
     confirmed: () => (saved) =>
       phases.push(saved ? "confirmed" : "receipt-unsaved"),
   };
-  w.jobsWaitForCssNodes = (selector) => {
-    formWaits.push(selector);
-    return new Promise(() => {});
-  };
   const ctx = {
     isInvalid: false,
     addEventListener(_target, event, fn) {
@@ -62,6 +56,7 @@ function page(
   };
   const run = () =>
     w.greenhouseRunApplication({
+      jobsAdapterId: "greenhouse",
       ctx,
       setMessage: (value, details) => {
         phases.push(value);
@@ -81,7 +76,6 @@ function page(
     events,
     ctx,
     run,
-    formWaits,
     statusDetails,
   };
 }

@@ -33,7 +33,7 @@ function adapterSource(site, { entries = [], start = [], doubles = {} } = {}) {
               "jobsWaitForXPathNodes",
               "jobsUploadResume",
             ],
-            "source/content/shared/application-steps.js": ["jobsAccountStep"],
+            "source/content/shared/account-step.js": ["runAccountStep"],
             "automatic-fill": ["JobsAutomatic"],
             "control-content": ["JobsPageSession"],
             "form-pipeline": ["JobsFormPipeline"],

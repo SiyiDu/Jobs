@@ -1,5 +1,9 @@
-import { confirmResume } from "../../../src/custom/upload-completion.js";
-import { accountCredentials, loginForm } from "../shared/account-fields.js";
+import { runSinglePage } from "../shared/single-page.js";
+import {
+  confirmResume,
+  resumeReview,
+} from "../../../src/custom/upload-completion.js";
+import { jobsAccountStep, loginForm } from "../shared/account-fields.js";
 import {
   profileFields,
   historyFields,
@@ -7,10 +11,6 @@ import {
   disclosureFields,
 } from "../shared/profile-fields.js";
 import { jobsWatchReceiptRoute } from "../shared/response-capture.js";
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
-import { jobsAccountStep } from "../shared/application-steps.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
@@ -19,7 +19,6 @@ import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitForXPathNodes,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
 import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
@@ -27,19 +26,13 @@ import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 // history, languages and websites, then the rules (work authorization,
 // sponsorship and the other questions), AI for remaining required answers,
 // review and navigation. Sign-in and sign-up take the saved account.
-async function tiktokRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  accountSettings,
-  ctx: context,
-}) {
+function tiktokRunApplication(options) {
+  const { setMessage, accountSettings } = options;
   if (accountSettings.accountEmail || accountSettings.accountPassword)
     jobsWatchCssPresence(
       "form:has(input#email):has(input#password)",
       () =>
-        jobsAccountStep({
-          ...accountCredentials(accountSettings),
+        jobsAccountStep(options, {
           credentialFields: "input#email,input#password",
           kind: /\/create-?account/i.test(location.pathname)
             ? "create-account"
@@ -47,31 +40,17 @@ async function tiktokRunApplication({
               ? "reset"
               : "sign-in",
           button: 'button[data-test="signInBtn"]',
-          fill: tiktokFillAccount.bind(null, accountSettings),
-          settings: autofillSettings,
-          report: setMessage,
-          ctx: context,
+          fill: tiktokFillAccount,
         }),
       undefined,
       () => setMessage(null),
     );
-  jobsWaitForXPathNodes(JobsPlatformConfig.structure.tiktok.rootXPath).then(
-    async ([form]) => {
-      const profile = await getProfile();
-      tiktokTrackApplication(
-        context,
-        Boolean(autofillSettings.saveApplications),
-      );
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.tiktok.submit,
-        fill: (current) => tiktokFillApplication(profile, current, form),
-      });
-    },
-  );
+  return runSinglePage(options, {
+    // Sign-in can change the URL in place before the first resume form.
+    bindOnForm: !location.pathname.startsWith("/resume/"),
+    track: (record) => tiktokTrackApplication(options.ctx, record),
+    fill: tiktokFillApplication,
+  });
 }
 const tiktokFillAccount = loginForm("input#email", "input#password", [
   { find: "input.atsx-checkbox-input", topic: "consent" },
@@ -102,7 +81,7 @@ async function tiktokFillApplication(profile, canProceed, form) {
         (input || uploaded()) &&
         (() => {
           if (uploaded() && uploaded() !== profile.resumeData.fileName)
-            return { hold: "Review the resume attachment", manualReview: true };
+            return resumeReview;
           return confirmResume(
             input,
             () => uploaded() === profile.resumeData.fileName,

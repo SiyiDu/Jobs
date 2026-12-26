@@ -4,6 +4,12 @@ import {
   disclosureFields,
 } from "../shared/profile-fields.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
+import {
+  confirmResume,
+  hasDifferentResume,
+  resumeFailed,
+  resumeReview,
+} from "../../../src/custom/upload-completion.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -27,52 +33,71 @@ async function breezyRunApplication({
   autofillSettings,
   ctx: context,
 }) {
-  return jobsWaitForCssNodes(JobsPlatformConfig.structure.breezy.root).then(
-    async ([root]) => {
-      const profile = await getProfile();
-      setMessage(`uploading-resume`);
-      if (!(await breezyUploadResume(profile.resumeData, setMessage, context)))
-        return;
+  const [root] = await jobsWaitForCssNodes(
+    JobsPlatformConfig.structure.breezy.root,
+  );
+  const url = location.href;
+  const live = () =>
+    root?.isConnected && !context?.isInvalid && location.href === url;
+  if (!live()) return;
+  const profile = await getProfile();
+  if (!live()) return;
+  await breezyTrackApplication(Boolean(autofillSettings.saveApplications));
+  const reader = JobsControlFields.create(document, () => root);
+  const shape = () =>
+    reader
+      .scan()
+      .map((row) => row.public.id + ":" + row.public.question)
+      .join("|");
+  let fill = async (current) => {
+    const result = await breezyFillApplication(profile, current, root);
+    if (current() && !result?.hold)
       await jobsMountManualAnswerControls(context, [
         [
-          `//textarea[@name='cSummary' or @name='cCoverLetter']`,
-          `preceding-sibling::div[contains(@class, 'section-header')][1]`,
+          "//textarea[@name='cSummary' or @name='cCoverLetter']",
+          "preceding-sibling::div[contains(@class, 'section-header')][1]",
         ],
-        [`//div[contains(@class, 'questionnaire-section')]//textarea`, `..`],
+        ["//div[contains(@class, 'questionnaire-section')]//textarea", ".."],
       ]);
-      await breezyTrackApplication(Boolean(autofillSettings.saveApplications));
-      const reader = JobsControlFields.create(document, () => root);
-      const shape = () =>
-        reader
-          .scan()
-          .map((row) => row.public.id + ":" + row.public.question)
-          .join("|");
-      let fill = (current) => breezyFillApplication(profile, current);
-      while (root.isConnected && !context?.isInvalid) {
-        const before = shape();
-        const done = await JobsAutomatic.advance({
-          root,
-          profile,
-          ...jobsFormNavigation("breezy", root, autofillSettings),
-          setMessage,
-          canProceed: () => !context?.isInvalid,
-          fill,
-        });
-        fill = undefined;
-        if (!done || JobsAutomatic.state(root)?.navigation !== "next") return;
-        const changed = await JobsDOMWait.until(
-          () => !root.isConnected || context?.isInvalid || shape() !== before,
-          { root, timeout: 5000 },
-        );
-        if (!changed) {
-          setMessage("plugin-error", { reason: "next_unanswered" });
-          return;
-        }
-      }
-    },
-  );
+    return result;
+  };
+  while (live()) {
+    let before;
+    const done = await JobsAutomatic.advance({
+      root,
+      profile,
+      ...jobsFormNavigation("breezy", root, autofillSettings),
+      setMessage,
+      canProceed: live,
+      fill,
+      // Breezy keeps one container. Changes by the resume parser or the
+      // questionnaire before Next cannot prove that the next page opened.
+      verifyNavigation(action) {
+        if (action === "next") before = shape();
+      },
+    });
+    if (
+      !done ||
+      before === undefined ||
+      JobsAutomatic.state(root)?.navigation !== "next"
+    )
+      return;
+    fill = undefined;
+    const changed = await JobsDOMWait.until(
+      () => !live() || shape() !== before,
+      { root, timeout: 5000 },
+    );
+    if (!changed) {
+      setMessage("plugin-error", { reason: "next_unanswered" });
+      return;
+    }
+  }
 }
-async function breezyFillApplication(profile, canProceed = () => true) {
+async function breezyFillApplication(
+  profile,
+  canProceed = () => true,
+  root = document,
+) {
   const person = profileFields(profile);
 
   // A required summary takes the Profile's work history.
@@ -85,6 +110,7 @@ async function breezyFillApplication(profile, canProceed = () => true) {
 
   return JobsFormPipeline.sections(
     {
+      resume: () => breezyUploadResume(profile.resumeData, canProceed, root),
       contact: () =>
         JobsFormPipeline.bind([
           person.fullName(`input[name='cName']`),
@@ -121,70 +147,44 @@ async function breezyFillApplication(profile, canProceed = () => true) {
     canProceed,
   );
 }
-async function breezyUploadResume(
-  resume,
-  setMessage,
-  context,
-  timeout = 45000,
-) {
-  const root = document.querySelector(JobsPlatformConfig.structure.breezy.root);
+function breezyUploadResume(resume, canProceed, root) {
+  const input = root.querySelector("input[name='cResume']");
+  const area = () =>
+    root
+      .querySelector("input[name='cResume']")
+      ?.closest(".file-input-container");
   const reader = JobsControlFields.create(document);
-  const visible = (node) => reader.visible(node) && !node.closest(`.ng-hide`);
-  const read = () => {
-    if (!root?.isConnected || context?.isInvalid) return `stopped`;
-    const input = root.querySelector(`input[name='cResume']`);
-    const area = input?.closest(`.file-input-container`);
-    if (!area) return null;
-    if (
-      Array.from(area.querySelectorAll(`.error-container`)).some(
-        (node) => visible(node) && node.textContent.trim(),
+  const visible = (node) => reader.visible(node) && !node.closest(".ng-hide");
+  const busy = () =>
+    [...root.querySelectorAll(".resume [ng-if='uploadingResume']")].some(
+      visible,
+    );
+  const failed = () =>
+    [...(area()?.querySelectorAll(".error-container") || [])].some(
+      (node) => visible(node) && node.textContent.trim(),
+    );
+  // A translated button or a filename alone can appear before parsing ends.
+  const inspect = () => {
+    if (failed()) return resumeFailed;
+    if (hasDifferentResume(input, resume?.fileName)) return resumeReview;
+    const link = area()?.querySelector("a[ng-if='candidate.resume.file_name']");
+    return (
+      !busy() &&
+      link &&
+      visible(link) &&
+      link.textContent.trim() &&
+      [...root.querySelectorAll(".resume [ng-if]")].some(
+        (node) =>
+          node.getAttribute("ng-if").replace(/\s+/g, "") ===
+            "!uploadingResume&&candidate.resume.file_name" && visible(node),
       )
-    )
-      return `failed`;
-    if (
-      Array.from(
-        root.querySelectorAll(`.resume [ng-if='uploadingResume']`),
-      ).some(visible)
-    )
-      return null;
-    // Breezy renders this link only after accepting the attachment. Its
-    // structure survives localization, including a skipped "uploading" frame.
-    const attached = area.querySelector(
-      `a[ng-if='candidate.resume.file_name']`,
     );
-    const ready = Array.from(root.querySelectorAll(`.resume [ng-if]`)).find(
-      (node) =>
-        node.getAttribute(`ng-if`).replace(/\s+/g, ``) ===
-          `!uploadingResume&&candidate.resume.file_name` && visible(node),
-    );
-    return attached &&
-      visible(attached) &&
-      attached.textContent.trim() &&
-      ready &&
-      visible(ready)
-      ? `attached`
-      : null;
   };
-  try {
-    const initial = read();
-    if (initial === `attached`) return true;
-    if (initial === `stopped`) return false;
-    const uploading = Array.from(
-      root.querySelectorAll(`.resume [ng-if='uploadingResume']`),
-    ).some(visible);
-    if (!uploading) await jobsUploadResume(resume, `input[name='cResume']`);
-    const result = await JobsDOMWait.until(read, { root: document, timeout });
-    if (result === `attached`) return true;
-    if (result !== `stopped`)
-      setMessage(
-        result === `failed`
-          ? `resume-upload-failed`
-          : `resume-save-unconfirmed`,
-      );
-  } catch {
-    if (!context?.isInvalid) setMessage(`resume-upload-failed`);
-  }
-  return false;
+  return confirmResume(input, inspect, () => root.isConnected && canProceed(), {
+    pending: busy(),
+    timeout: 45000,
+    start: () => jobsUploadResume(resume, () => input),
+  });
 }
 function breezyFormatAddress(address) {
   let text = address.line1;

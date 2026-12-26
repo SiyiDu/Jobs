@@ -80,6 +80,44 @@ test("SmartRecruiters reads the saved resume after the picker clears and recheck
   assert.equal(state(), false);
 });
 
+test("SmartRecruiters can start a required upload and reuses the receipt after its file input clears", async (t) => {
+  const h = await fixture(t, "smartrecruiters");
+  h.root.prepend(h.doc.createElement("oc-personal-information"));
+  const resume = upload(h.doc, h.root, "Resume", true);
+  resume.host.dataset.test = "resume-upload";
+  resume.input.required = true;
+  const current = {
+    ...profile,
+    educationData: [],
+    resumeData: { fileName: "Example.pdf", resumeBase64: "JVBERg==" },
+  };
+  const run = () =>
+    h.fill(
+      (w, live) => w.smartrecruitersFillApplication(current, live, h.root),
+      { current },
+    );
+  let starts = 0;
+  h.w.jobsUploadResume = (file, picker) => {
+    starts++;
+    assert.equal(picker(), resume.input);
+    showAttachment(resume.section);
+    return resume.input;
+  };
+  assert.equal(h.reader.state({ next: true }).ready, false);
+  await run();
+  assert.equal(starts, 1);
+  assert.equal(h.reader.state({ next: true }).ready, true);
+  await run();
+  assert.equal(starts, 1);
+  resume.input.setCustomValidity("Upload failed");
+  assert.equal(h.reader.state({ next: true }).ready, false);
+  resume.input.setCustomValidity("");
+  resume.field.setAttribute("errorstate", "");
+  await run();
+  assert.equal(h.reader.state({ next: true }).ready, false);
+  assert.equal(starts, 1);
+});
+
 test("a recovered step with a missing required upload keeps existing content and does not click Next", async (t) => {
   const h = await fixture(t);
   upload(h.doc, h.root, "Required document", true);

@@ -1,3 +1,4 @@
+import { resumePending } from "../../../src/custom/upload-completion.js";
 import { fillHistoryRows } from "./history-rows.js";
 import { profileFields } from "./profile-fields.js";
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
@@ -205,8 +206,7 @@ export async function greenhouseHostedRunApplication({
           );
           // Verify the native attachment. The sibling Cover Letter input and
           // decorative filename text are not evidence of a selected file.
-          if (!input.files?.length)
-            return { hold: "resume_upload_unconfirmed" };
+          if (!input.files?.length) return resumePending;
         },
         { canProceed },
       );

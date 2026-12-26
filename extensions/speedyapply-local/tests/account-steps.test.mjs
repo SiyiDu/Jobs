@@ -94,6 +94,7 @@ test("a password reset never presses Continue, and pausing during account fill s
   p.w.addEventListener("pagehide", () => initial.abort());
   p.w.jobsBindLifecycle(initial.signal);
   await p.w.tiktokRunApplication({
+    jobsAdapterId: "tiktok",
     accountSettings: account,
     autofillSettings: { autoClickNextPage: true },
     setMessage: (phase) => p.phases.push(phase),

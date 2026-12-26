@@ -58,8 +58,8 @@ async function identifyPage(
     return node ? Promise.resolve([node]) : new Promise(() => {});
   };
   let work;
-  const step = p.w.jobsAccountStep;
-  p.w.jobsAccountStep = (options) => (work = step(options));
+  const step = p.w.runAccountStep;
+  p.w.runAccountStep = (options) => (work = step(options));
   let clicks = 0;
   p.doc.addEventListener("submit", (event) => {
     event.preventDefault();

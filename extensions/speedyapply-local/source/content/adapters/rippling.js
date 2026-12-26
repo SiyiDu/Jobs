@@ -5,18 +5,12 @@ import {
   disclosureFields,
   consentField,
 } from "../shared/profile-fields.js";
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { confirmResume } from "../../../src/custom/upload-completion.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsUploadResume,
-  jobsWaitForCssNodes,
-} from "../shared/dom-controls.js";
+import { jobsUploadResume } from "../shared/dom-controls.js";
 import {
   jobsTrackSubmitAttempt,
   jobsWatchReceiptRoute,
@@ -24,48 +18,38 @@ import {
 // Both Rippling forms run as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI
 // for remaining required answers, review and navigation.
-async function ripplingRunApplication(options) {
-  const { getProfile, autofillSettings, ctx: context, setMessage } = options;
-  runSinglePage(options, {
+function ripplingRunApplication(options) {
+  const modern = (form) =>
+    form.matches(JobsPlatformConfig.structure.rippling.modernRoot);
+  return runSinglePage(options, {
     manualControls: [
       [
-        `//form[@id='job-application-form']//textarea`,
-        `preceding-sibling::label`,
+        "//form[@id='job-application-form']//textarea",
+        "preceding-sibling::label",
+      ],
+      [
+        "//form//div[@data-testid='field']//textarea",
+        "../../../preceding-sibling::div",
       ],
     ],
-    track: ripplingLegacyTrackApplication,
-    fill: ripplingLegacyFillApplication,
-  });
-  jobsWaitForCssNodes(JobsPlatformConfig.structure.rippling.modernRoot).then(
-    async ([form]) => {
-      void jobsReportJobTitle(ripplingReadApplication().jobTitle);
-      const profile = await getProfile();
-      await jobsMountManualAnswerControls(context, [
-        [
-          `//form//div[@data-testid='field']//textarea`,
-          `../../../preceding-sibling::div`,
-        ],
-      ]);
-      if (autofillSettings.saveApplications) {
-        const application = ripplingReadApplication();
-        jobsWatchReceiptRoute(context, (url) =>
+    track: (record, form) => {
+      if (!modern(form)) return ripplingLegacyTrackApplication(record);
+      const application = ripplingReadApplication();
+      void jobsReportJobTitle(application.jobTitle);
+      if (record)
+        jobsWatchReceiptRoute(options.ctx, (url) =>
           url.searchParams.get("step") === "confirmation" &&
           application.jobLink &&
           ripplingReadApplication().jobLink === application.jobLink
             ? application
             : null,
         );
-      }
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.rippling.formSubmit,
-        fill: (current) => ripplingFillApplication(profile, current, form),
-      });
     },
-  );
+    fill: (profile, current, form) =>
+      modern(form)
+        ? ripplingFillApplication(profile, current, form)
+        : ripplingLegacyFillApplication(profile, current),
+  });
 }
 async function ripplingFillApplication(
   profile,

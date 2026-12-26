@@ -1,4 +1,8 @@
-import { accountCredentials, accountFields } from "../shared/account-fields.js";
+import {
+  jobsAccountStep,
+  accountForm,
+  accountFields,
+} from "../shared/account-fields.js";
 import {
   historyFields,
   profileFields,
@@ -10,10 +14,7 @@ import {
   avatureLoginForm,
   avatureMethodChooser,
 } from "../../../src/custom/avature-site.js";
-import {
-  jobsAccountStep,
-  jobsStepControl,
-} from "../shared/application-steps.js";
+import { jobsStepControl } from "../shared/application-steps.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
 import { accountFieldHolds } from "../../../src/custom/account-observation.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
@@ -427,15 +428,8 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
 }
 // ApplicationMethods offers both existing-account login and a self-complete
 // link. Leave provider choice, account memory and one-shot claims to the shared flow.
-function avatureAccount(
-  account,
-  settings,
-  report,
-  ctx,
-  registration = undefined,
-) {
-  const loginFields = accountFields(account);
-
+function avatureAccount(options, registration = undefined) {
+  const { setMessage: report } = options;
   const registering = !!registration;
   const form = registering
     ? JobsPlatformConfig.structure.avature.root
@@ -452,10 +446,9 @@ function avatureAccount(
       : " #password[type=password][autocomplete=current-password]");
   if (!jobsStepControl(email) || !jobsStepControl(password))
     return report(registering ? "create-account" : "choose-application-method");
-  return jobsAccountStep({
+  return jobsAccountStep(options, {
     canProceed: registration?.canProceed,
     kind: registering ? "create-account" : "sign-in",
-    ...accountCredentials(account),
     credentialFields: email + "," + password,
     // Registration is embedded in a full Profile wizard. Its Continue is
     // reviewed with the form and never pressed as a standalone account action.
@@ -471,19 +464,12 @@ function avatureAccount(
           match: (link) =>
             avatureFolderLink(location.href, link.href, "register"),
         },
-    fill: (canProceed, onFields, options) =>
-      jobsFillAccount(
-        [
-          loginFields.email(() => jobsStepControl(email)),
-          ...Array.from(document.querySelectorAll(password))
-            .filter(JobsControlFields.create(document).visible)
-            .map((node) => loginFields.password(() => node)),
-        ],
-        { canProceed, onFields, ...options },
-      ),
-    settings,
-    report,
-    ctx,
+    fill: accountForm((login) => [
+      login.email(() => jobsStepControl(email)),
+      ...Array.from(document.querySelectorAll(password))
+        .filter(JobsControlFields.create(document).visible)
+        .map((node) => login.password(() => node)),
+    ]),
   });
 }
 
@@ -538,16 +524,17 @@ function fillRegistrationPasswords(
   );
 }
 
-async function avatureRunApplication({
-  getProfile,
-  setMessage,
-  ctx = undefined,
-  accountSettings = { accountPassword: "" },
-  autofillSettings = {},
-}) {
+async function avatureRunApplication(options) {
+  const {
+    getProfile,
+    setMessage,
+    ctx = undefined,
+    accountSettings = { accountPassword: "" },
+    autofillSettings = {},
+  } = options;
   const page = avaturePage(location.href);
   if (avatureMethodChooser(document)) {
-    return avatureAccount(accountSettings, autofillSettings, setMessage, ctx);
+    return avatureAccount(options);
   }
   const [root] = await jobsWaitForCssNodes(
     JobsPlatformConfig.structure.avature.root,
@@ -614,13 +601,7 @@ async function avatureRunApplication({
           canProceed,
         );
       else if (registering && registrationPage)
-        await avatureAccount(
-          accountSettings,
-          autofillSettings,
-          setMessage,
-          ctx,
-          { canProceed },
-        );
+        await avatureAccount(options, { canProceed });
       // Passwords are intentionally absent from the public field scan.
       const currentPasswords = visiblePasswords();
       if (

@@ -5,14 +5,8 @@ import { JSDOM } from "jsdom";
 
 const source = await formSource(["source/content/adapters/breezy.js"], {
   doubles: {
-    "automatic-fill": ["JobsAutomatic"],
-    "source/content/shared/dom-controls.js": [
-      "jobsUploadResume",
-      "jobsWaitForCssNodes",
-      "jobsWaitForXPathNodes",
-    ],
-    "source/content/shared/response-capture.js": ["jobsTrackSubmitAttempt"],
-    "source/content/shared/answer-ui.js": ["jobsMountManualAnswerControls"],
+    "source/content/shared/dom-controls.js": ["jobsUploadResume"],
+    "form-pipeline": ["JobsFormPipeline"],
   },
 });
 const tick = () => new Promise(setImmediate);
@@ -36,7 +30,6 @@ function fixture(t) {
   t.after(() => dom.window.close());
   const w = dom.window,
     doc = w.document,
-    messages = [],
     calls = [],
     timers = new Map();
   let nextTimer = 0,
@@ -54,33 +47,14 @@ function fixture(t) {
     uploads++;
     return onUpload();
   };
-  w.jobsWaitForCssNodes = async () => [
-    doc.querySelector(".application-container"),
-  ];
-  w.jobsWaitForXPathNodes = () => {
-    throw Error("Resume must not wait on English text");
+  const root = doc.querySelector(".application-container");
+  w.JobsFormPipeline = {
+    ...w.JobsFormPipeline,
+    bind: async (fields) => calls.push(fields[0].name),
   };
-  w.jobsTrackSubmitAttempt = async () => calls.push("track-application");
-
-  w.JobsAutomatic = {
-    advance: async () => {
-      calls.push("advance");
-      return false;
-    },
-  };
-  for (const name of [
-    "jobsMountManualAnswerControls",
-    "breezyTrackApplication",
-  ]) {
-    w[name] = async () => calls.push(name);
-  }
-  const context = { isInvalid: false };
   return {
-    w,
     doc,
-    messages,
     calls,
-    context,
     timers,
     get uploads() {
       return uploads;
@@ -108,32 +82,23 @@ function fixture(t) {
       doc.querySelector(".resume").innerHTML =
         '<div ng-if="uploadingResume"><span>正在上传简历</span></div>';
     },
-    fire(delay) {
-      const entry = [...timers].find(([, timer]) => timer.delay === delay);
-      assert(entry, `Expected timer ${delay}`);
-      timers.delete(entry[0]);
-      entry[1].callback();
-    },
-    upload() {
-      return w.breezyUploadResume(
-        {},
-        (message) => messages.push(message),
-        context,
-        45000,
-      );
-    },
     run() {
-      return w.breezyRunApplication({
-        getProfile: async () => ({
-          resumeData: {},
+      return w.breezyFillApplication(
+        {
+          resumeData: {
+            fileName: "Example_Resume.pdf",
+            resumeBase64: "JVBERg==",
+          },
+          nameData: {},
+          contactData: {},
+          addressData: {},
           jobData: [],
           educationData: [],
           employmentData: {},
-        }),
-        setMessage: (message) => messages.push(message),
-        autofillSettings: { saveApplications: true, autoSubmit: true },
-        ctx: context,
-      });
+        },
+        () => root.isConnected,
+        root,
+      );
     },
   };
 }
@@ -146,17 +111,11 @@ test("upload and parsing must settle before filling, even when the filename is a
   });
   const done = f.run();
   await tick();
-  assert.deepEqual(f.messages, ["uploading-resume"]);
   assert.deepEqual(f.calls, []);
   assert.equal(f.uploads, 1);
-  // Avoid the unrelated post-submit observer: the test exercises continuation,
-  // but not an ATS submission or receipt.
-  f.w.jobsWaitForXPathNodes = () => new Promise(() => {});
   f.attach();
-  await done;
-  // The step's run (here a stub) fills the form and reports its own status.
-  assert.deepEqual(f.messages, ["uploading-resume"]);
-  assert.equal(f.calls.filter((name) => name === "advance").length, 1);
+  assert.equal((await done)?.hold, undefined);
+  assert.equal(f.calls.filter((name) => name === "name").length, 1);
   assert.equal(f.timers.size, 0);
 });
 
@@ -166,8 +125,7 @@ test("visible upload error wins over a stale attachment and stops the applicatio
     f.attach();
     f.doc.querySelector(".error-container").classList.remove("ng-hide");
   });
-  await f.run();
-  assert.deepEqual(f.messages, ["uploading-resume", "resume-upload-failed"]);
+  assert.match((await f.run()).hold, /upload failed/);
   assert.deepEqual(f.calls, []);
   assert.equal(f.timers.size, 0);
 });
@@ -177,8 +135,7 @@ test("detaching the form ends the wait without continuing or reporting a stale e
   const done = f.run();
   await tick();
   f.doc.querySelector(".application-container").remove();
-  await done;
+  assert.equal(await done, undefined);
   assert.deepEqual(f.calls, []);
-  assert.deepEqual(f.messages, ["uploading-resume"]);
   assert.equal(f.timers.size, 0);
 });

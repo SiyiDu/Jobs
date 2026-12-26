@@ -1,3 +1,4 @@
+import { resumePending } from "./upload-completion.js";
 import { pageLifetime } from "./page-lifetime.js";
 import { shape } from "./automatic-field-policy.js";
 import { optionalBlank } from "./completion-issues.js";
@@ -736,7 +737,7 @@ async function section(
       history
         ? { hold: "Review existing history rows", manualReview: true }
         : name === "resume"
-          ? { hold: "resume_upload_unconfirmed", waitForAttachment: true }
+          ? resumePending
           : { hold: "Section filling stopped", manualReview: true },
     );
   } finally {

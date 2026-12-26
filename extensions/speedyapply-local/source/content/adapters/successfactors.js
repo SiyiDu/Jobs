@@ -1,7 +1,10 @@
-import { confirmResume } from "../../../src/custom/upload-completion.js";
 import {
-  accountCredentials,
-  accountFields,
+  confirmResume,
+  resumeReview,
+} from "../../../src/custom/upload-completion.js";
+import {
+  jobsAccountStep,
+  accountForm,
   loginForm,
   registrationFields,
 } from "../shared/account-fields.js";
@@ -23,23 +26,20 @@ import { visibleInTree } from "../../../src/custom/control-visibility.js";
 import { requestAccountConsent } from "../../../src/custom/account-consent.js";
 import { matchesAnswerRequest } from "../../../src/custom/answer-proof.js";
 import { text } from "../../../src/custom/field-context.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runFormStep } from "../shared/step-watcher.js";
 import { jobsStepControl } from "../shared/step-control.js";
 import {
   registrationRoute,
   successFactorsRegistration,
 } from "../../../src/custom/successfactors-entry.js";
-import { jobsAccountStep } from "../shared/application-steps.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import {
   jobsFindAllXPath,
-  jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitAndClick,
   jobsWaitForXPathNodes,
-  jobsFormNavigation,
 } from "../shared/dom-controls.js";
 import { jobsFormatProfileMonth } from "../shared/profile-format.js";
 
@@ -50,14 +50,7 @@ const registrationNotificationIds = [
 ];
 
 const successfactorsFillLogin = loginForm("#username", "#password");
-async function successfactorsFillRegistration(
-  profile,
-  accountSettings,
-  canProceed = () => true,
-  onFields = undefined,
-  writeOptions = {},
-) {
-  const loginFields = accountFields(accountSettings);
+function successfactorsRegistrationFields(profile, loginFields) {
   const details = registrationFields(profile);
 
   const residence = profile.addressData?.country;
@@ -77,25 +70,22 @@ async function successfactorsFillRegistration(
           checked: false,
         }))
       : [];
-  return jobsFillAccount(
-    [
-      loginFields.email(`//input[contains(@id,'userName')]`),
-      loginFields.email(`//input[contains(@id,'emailConf')]`),
-      loginFields.password(`//input[contains(@id,'pwd')]`),
-      loginFields.password(`//input[contains(@id,'pwdConf')]`),
-      details.firstName(`//input[contains(@id,'fName')]`),
-      details.lastName(`//input[contains(@id,'lName')]`),
-      details.phone(`//input[contains(@id,'phoneNumber')]`),
-      { find: `//select[contains(@id,'ituCode')]`, spec: country },
-      {
-        find: () =>
-          residenceSelect || jobsFindXPath(`//select[contains(@id,'country')]`),
-        spec: residenceSpec,
-      },
-      ...notificationOptOuts,
-    ],
-    { canProceed, onFields, ...writeOptions },
-  );
+  return [
+    loginFields.email(`//input[contains(@id,'userName')]`),
+    loginFields.email(`//input[contains(@id,'emailConf')]`),
+    loginFields.password(`//input[contains(@id,'pwd')]`),
+    loginFields.password(`//input[contains(@id,'pwdConf')]`),
+    details.firstName(`//input[contains(@id,'fName')]`),
+    details.lastName(`//input[contains(@id,'lName')]`),
+    details.phone(`//input[contains(@id,'phoneNumber')]`),
+    { find: `//select[contains(@id,'ituCode')]`, spec: country },
+    {
+      find: () =>
+        residenceSelect || jobsFindXPath(`//select[contains(@id,'country')]`),
+      spec: residenceSpec,
+    },
+    ...notificationOptOuts,
+  ];
 }
 
 const privacyReceipt = (root) => {
@@ -358,8 +348,8 @@ async function successfactorsUploadResume(resume, canProceed = () => true) {
     `//label[contains(${lower}, 'resume') or contains(${lower}, 'cv')]/following-sibling::div[.//*[contains(@class,'addAttachments') or contains(@class,'removeAttachments') or contains(@class,'fileUpload')]][1]`,
   );
   if (!slots.length) return;
-  const review = { hold: "Review the resume attachment" };
-  if (slots.length !== 1 || !JobsPageActions.live(canProceed)) return review;
+  if (slots.length !== 1 || !JobsPageActions.live(canProceed))
+    return resumeReview;
   const slot = slots[0],
     selector = 'input.fileUpload[type="file"]';
   const live = () => slot.isConnected && JobsPageActions.live(canProceed);
@@ -372,8 +362,7 @@ async function successfactorsUploadResume(resume, canProceed = () => true) {
         el.title === resume.fileName ||
         (!el.childElementCount && el.textContent.trim() === resume.fileName),
     );
-  if (attached())
-    return accepted() ? undefined : { ...review, manualReview: true };
+  if (attached()) return accepted() ? undefined : resumeReview;
   let input = slot.querySelector(selector);
   if (!input) {
     const previous = new Set(document.querySelectorAll(selector));
@@ -382,7 +371,7 @@ async function successfactorsUploadResume(resume, canProceed = () => true) {
         slot.querySelector('[role="button"][class*="addAttachments"]'),
       )
     )
-      return review;
+      return resumeReview;
     input = await JobsDOMWait.until(
       () => {
         if (!live()) return { stopped: true };
@@ -395,7 +384,7 @@ async function successfactorsUploadResume(resume, canProceed = () => true) {
       { timeout: 10000 },
     );
   }
-  if (!input?.isConnected || !live()) return review;
+  if (!input?.isConnected || !live()) return resumeReview;
   return confirmResume(input, accepted, live, {
     start: () => jobsUploadResume(resume, () => input),
   });
@@ -540,13 +529,13 @@ async function successfactorsTrackApplication(record = true) {
 // Profile facts, history and disclosures, then the rules, AI for remaining
 // required answers, review and navigation. Sign-in and registration take
 // the saved account.
-async function successfactorsRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  accountSettings,
-  ctx: context,
-}) {
+async function successfactorsRunApplication(options) {
+  const {
+    getProfile,
+    autofillSettings,
+    accountSettings,
+    ctx: context,
+  } = options;
   jobsWaitForXPathNodes(`//input[@id='username']`).then(() => {
     const registration = jobsStepControl(
       successFactorsRegistration,
@@ -557,13 +546,12 @@ async function successfactorsRunApplication({
     const registrationUrl = registration
       ? registrationRoute(page, registration.href)
       : "";
-    return jobsAccountStep({
+    return jobsAccountStep(options, {
       canProceed: () =>
         !registrationUrl ||
         (jobsStepControl(successFactorsRegistration, document, true) ===
           registration &&
           registrationRoute(page, registration.href) === registrationUrl),
-      ...accountCredentials(accountSettings),
       credentialFields: "#username,#password",
       switchToCreateAccount: registration
         ? successFactorsRegistration
@@ -575,10 +563,7 @@ async function successfactorsRunApplication({
         find: 'form:has(#username) button,form:has(#username) [role="button"],form:has(#username) input[type="submit"]',
         name: "Sign In",
       },
-      fill: successfactorsFillLogin.bind(null, accountSettings),
-      settings: autofillSettings,
-      report: setMessage,
-      ctx: context,
+      fill: successfactorsFillLogin,
     });
   });
   jobsWaitForXPathNodes(`//input[contains(@id,'userName')]`).then(async () => {
@@ -590,46 +575,39 @@ async function successfactorsRunApplication({
     const registrationAccount = accountSettings.useProfileEmail
       ? { ...accountSettings, accountEmail: profile.contactData.email }
       : accountSettings;
-    return jobsAccountStep({
-      ...accountCredentials(registrationAccount),
-      kind: "create-account",
-      button: "#fbclc_createAccountButton",
-      registrationConsent: successfactorsRegistrationConsent,
-      credentialFields:
-        'input[id*="userName"],input[id*="emailConf"],input[id*="pwd"]',
-      fill: (canProceed, onFields, writeOptions) =>
-        successfactorsFillRegistration(
-          profile,
-          registrationAccount,
-          canProceed,
-          onFields,
-          writeOptions,
+    return jobsAccountStep(
+      { ...options, accountSettings: registrationAccount },
+      {
+        kind: "create-account",
+        button: "#fbclc_createAccountButton",
+        registrationConsent: successfactorsRegistrationConsent,
+        credentialFields:
+          'input[id*="userName"],input[id*="emailConf"],input[id*="pwd"]',
+        fill: accountForm((login) =>
+          successfactorsRegistrationFields(profile, login),
         ),
-      settings: autofillSettings,
-      report: setMessage,
-      ctx: context,
-    });
+      },
+    );
   });
   // The application's sections are expanded before filling.
   jobsWaitAndClick(`//a[contains(@class, "expandCollapseTxt")]`, true).then(
     async () => {
-      const profile = await getProfile();
+      if (context?.isInvalid) return;
       await successfactorsTrackApplication(
         Boolean(autofillSettings.saveApplications),
       );
-      await JobsAutomatic.advance({
-        profile,
-        setMessage,
-        ...jobsFormNavigation("successfactors", null, autofillSettings),
-        fill: (current) => successfactorsFillApplication(profile, current),
-      });
+      return runFormStep(
+        "successfactors",
+        options,
+        successfactorsFillApplication,
+        { expected: "submit" },
+      );
     },
   );
 }
 
 export {
   successfactorsFillLogin,
-  successfactorsFillRegistration,
   successfactorsList,
   successfactorsText,
   successfactorsDate,

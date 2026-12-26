@@ -1,7 +1,7 @@
 import { fillHistoryEditors } from "../shared/history-editor.js";
 import {
-  accountCredentials,
-  accountFields,
+  jobsAccountStep,
+  accountForm,
   loginForm,
   registrationFields,
 } from "../shared/account-fields.js";
@@ -31,7 +31,6 @@ import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
-  jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitAndClick,
@@ -47,48 +46,33 @@ function ultiproMonthYearParts(monthValue) {
 // history, skills, links and disclosures, then the rules (referral, veteran
 // status and the other questions), AI for remaining required answers, review
 // and navigation. Sign-in and registration take the saved account.
-async function ultiproRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  accountSettings,
-  ctx: context,
-}) {
+async function ultiproRunApplication(options) {
+  const { setMessage, getProfile, autofillSettings, ctx: context } = options;
   if (ultiproHostedOrigin(location.href))
-    return ultiproRunHostedAccount(
-      accountSettings,
-      autofillSettings,
-      setMessage,
-      context,
-    );
+    return ultiproRunHostedAccount(options);
   const credentialFields =
     "#Email,#Password,#ConfirmPassword,.username input,.passphrase input";
   jobsWaitForXPathNodes(`//form[@id='register_form']`).then(async () =>
-    jobsAccountStep({
-      ...accountCredentials(accountSettings),
+    jobsAccountStep(options, {
       credentialFields,
       kind: "create-account",
-      fill: async (canProceed, onFields, writeOptions) =>
-        ultiproFillRegistration(
-          accountSettings,
-          await getProfile(),
-          canProceed,
-          onFields,
-          writeOptions,
-        ),
-      settings: autofillSettings,
-      report: setMessage,
-      ctx: context,
+      fill: accountForm(async (login) => {
+        const details = registrationFields(await getProfile());
+        return [
+          details.firstName("#FirstName"),
+          details.lastName("#FamilyName"),
+          login.email("#Email"),
+          login.password("#Password"),
+          login.password("#ConfirmPassword"),
+          details.phone("#PhoneNumber"),
+        ];
+      }),
     }),
   );
   jobsWaitForXPathNodes(`//form[contains(@class, 'auth-form')]`).then(() =>
-    jobsAccountStep({
-      ...accountCredentials(accountSettings),
+    jobsAccountStep(options, {
       credentialFields,
-      fill: ultiproFillLogin.bind(null, accountSettings),
-      settings: autofillSettings,
-      report: setMessage,
-      ctx: context,
+      fill: ultiproFillLogin,
     }),
   );
   // UKG mounts a hidden shell before the application is usable. Resolve the
@@ -141,9 +125,8 @@ async function ultiproRunApplication({
     ultiproReadApplication(Boolean(autofillSettings.saveApplications)),
   );
 }
-async function ultiproRunHostedAccount(account, settings, report, ctx) {
-  const loginFields = accountFields(account);
-
+async function ultiproRunHostedAccount(options) {
+  const { accountSettings: account, setMessage: report, ctx } = options;
   const kind = ultiproHostedStep(location.href);
   if (!kind || !account.canReadLocal) return report("sign-in-yours");
   const signup = kind === "create-account";
@@ -168,9 +151,8 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
   };
   const root = await JobsDOMWait.until(activeForm, { signal: ctx?.signal });
   if (!root || ctx?.isInvalid) return;
-  return jobsAccountStep({
+  return jobsAccountStep(options, {
     kind,
-    ...accountCredentials(account),
     credentialFields: `${form} ${identity},${form} ${password}`,
     button: `${form} ${button}`,
     switchToCreateAccount: signup ? undefined : registrationLink,
@@ -188,18 +170,11 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
             visible(error)
           );
         },
-    fill: (canProceed, onFields, writeOptions) =>
-      jobsFillAccount(
-        [
-          loginFields.email(() => root.querySelector(identity)),
-          loginFields.password(() => root.querySelector(password)),
-        ],
-        { canProceed, onFields, ...writeOptions },
-      ),
+    fill: loginForm(
+      () => root.querySelector(identity),
+      () => root.querySelector(password),
+    ),
     canProceed: () => activeForm() === root,
-    settings,
-    report,
-    ctx,
   });
 }
 function ultiproReadApplication(record = true) {
@@ -221,28 +196,6 @@ function ultiproReadApplication(record = true) {
     jobLink: ``,
     companyLink,
   };
-}
-async function ultiproFillRegistration(
-  accountSettings,
-  profile,
-  canProceed = () => true,
-  onFields = undefined,
-  writeOptions = {},
-) {
-  const details = registrationFields(profile);
-  const loginFields = accountFields(accountSettings);
-
-  return jobsFillAccount(
-    [
-      details.firstName(`#FirstName`),
-      details.lastName(`#FamilyName`),
-      loginFields.email(`#Email`),
-      loginFields.password(`#Password`),
-      loginFields.password(`#ConfirmPassword`),
-      details.phone(`#PhoneNumber`),
-    ],
-    { canProceed, onFields, ...writeOptions },
-  );
 }
 const ultiproFillLogin = loginForm(
   "//*[contains(@class, 'username')]//input",
@@ -535,7 +488,6 @@ async function ultiproAddEntries(
 export {
   ultiproMonthYearParts,
   ultiproRunApplication,
-  ultiproFillRegistration,
   ultiproFillLogin,
   ultiproFillApplication,
   ultiproFillApplicationSource,
@@ -545,4 +497,3 @@ export {
   ultiproFillSkills,
   ultiproAddEntries,
 };
-import { jobsAccountStep } from "../shared/application-steps.js";

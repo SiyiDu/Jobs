@@ -1,4 +1,7 @@
-import { confirmResume } from "../../../src/custom/upload-completion.js";
+import {
+  confirmResume,
+  resumePending,
+} from "../../../src/custom/upload-completion.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import {
   disclosureFields,
@@ -199,12 +202,11 @@ async function paylocityUploadResume(resume, canProceed = () => true) {
   if (!widget) return;
   const region = widget.closest(".section-wrapper") || widget.parentElement;
   const reader = JobsControlFields.create(document);
-  const hold = { hold: "resume_upload_unconfirmed" };
   const rejected = () => {
     const error = region?.querySelector(".form-error .type-footnote.show");
     return error && reader.visible(error);
   };
-  if (!input) return rejected() ? hold : undefined;
+  if (!input) return rejected() ? resumePending : undefined;
   const selected = input.files?.[0];
   if (!selected && !resume?.resumeBase64) return;
   const filename = selected?.name || resume.fileName;
@@ -215,7 +217,8 @@ async function paylocityUploadResume(resume, canProceed = () => true) {
       checked: false,
     },
   ]);
-  if (!JobsPageActions.live(canProceed) || !input.isConnected) return hold;
+  if (!JobsPageActions.live(canProceed) || !input.isConnected)
+    return resumePending;
   // A selection or an error message containing the name is not an ACK.
   const ready = () => {
     const remove = region.querySelector("#remove-resume");

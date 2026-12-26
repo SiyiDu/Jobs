@@ -3,7 +3,12 @@ import {
   resumePending,
 } from "../../../src/custom/upload-completion.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
-import { accountCredentials, accountFields } from "../shared/account-fields.js";
+import {
+  jobsAccountStep,
+  accountForm,
+  loginForm,
+  accountFields,
+} from "../shared/account-fields.js";
 import {
   historyFields,
   profileFields,
@@ -430,13 +435,14 @@ async function icimsIdentifyDetails(getProfile, live) {
 // and disclosures, then the rules (work authorization, sponsorship, age,
 // veteran status and the questions page), AI for remaining required answers,
 // review and navigation. Sign-in pages take the saved account.
-async function icimsRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  accountSettings,
-  ctx: context,
-}) {
+async function icimsRunApplication(options) {
+  const {
+    setMessage,
+    getProfile,
+    autofillSettings,
+    accountSettings,
+    ctx: context,
+  } = options;
   const loginFields = accountFields(accountSettings);
 
   const run = async (fill, navigation) => {
@@ -534,8 +540,7 @@ async function icimsRunApplication({
       );
     };
     if (!current()) return setMessage("sign-in-yours");
-    return jobsAccountStep({
-      ...accountCredentials(accountSettings),
+    return jobsAccountStep(options, {
       credentialFields: hosted
         ? `${username},${password}`
         : "#username,#password,#email,#auth-entry-email-input",
@@ -543,43 +548,23 @@ async function icimsRunApplication({
         ? 'main._widget.login form:has(#password[type="password"]) button[type="submit"][name="action"][value="default"][data-action-button-primary="true"]'
         : undefined,
       canProceed: current,
-      fill: (canProceed, onFields, writeOptions) =>
-        jobsFillAccount(
-          [
-            loginFields.email(hosted ? lockedUsername : username),
-            loginFields.password(
-              hosted ? () => jobsStepControl(password, form) : password,
-            ),
-          ],
-          { canProceed, onFields, ...writeOptions },
-        ),
-      settings: autofillSettings,
-      report: setMessage,
-      ctx: context,
+      fill: loginForm(
+        hosted ? lockedUsername : username,
+        hosted ? () => jobsStepControl(password, form) : password,
+      ),
     });
   });
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_LoginPage')]`).then(() =>
-    jobsAccountStep({
-      ...accountCredentials(accountSettings),
+    jobsAccountStep(options, {
       credentialFields: "#username,#password,#email,#auth-entry-email-input",
       kind: "identify",
       pageKey: icimsIdentifyPageKey,
       button: 'input#enterEmailSubmitButton[type="submit"]',
       prepareIdentification: (live) => icimsIdentifyDetails(getProfile, live),
-      fill: (canProceed, onFields, writeOptions) =>
-        jobsFillAccount(
-          [
-            loginFields.email(`#email`),
-            ...icimsIdentifyConsents.map((find) => ({
-              find,
-              topic: "consent",
-            })),
-          ],
-          { canProceed, onFields, ...writeOptions },
-        ),
-      settings: autofillSettings,
-      report: setMessage,
-      ctx: context,
+      fill: accountForm(({ email }) => [
+        email("#email"),
+        ...icimsIdentifyConsents.map((find) => ({ find, topic: "consent" })),
+      ]),
     }),
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_CandidatePage')]`).then(
@@ -727,4 +712,3 @@ export {
   icimsFillDisclosures,
   icimsRunApplication,
 };
-import { jobsAccountStep } from "../shared/application-steps.js";

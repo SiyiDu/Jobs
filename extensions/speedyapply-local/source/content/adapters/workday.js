@@ -2,7 +2,7 @@ import {
   confirmResume,
   resumePending,
 } from "../../../src/custom/upload-completion.js";
-import { accountCredentials } from "../shared/account-fields.js";
+import { jobsAccountStep, accountForm } from "../shared/account-fields.js";
 import { workdayAccountNotice } from "../shared/workday-account-notice.js";
 import { isWorkdayReceipt } from "../../../src/custom/receipt-sites.js";
 import {
@@ -35,13 +35,11 @@ import {
 } from "../../../src/custom/workday-controls.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
-import { jobsAccountStep } from "../shared/application-steps.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
-  jobsFillAccount,
   jobsFindAllXPath,
   jobsFindXPath,
   jobsUploadResume,
@@ -52,45 +50,19 @@ import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 const workdayRegistrationConsent =
   "input[type='checkbox'][data-automation-id='createAccountCheckbox']";
 
-function workdayFillAccount(
-  email,
-  password,
-  canProceed = () => true,
-  onFields = undefined,
-  writeOptions = {},
-) {
-  return jobsFillAccount(
-    [
-      { find: `input[data-automation-id='email']`, value: email },
-      { find: `input[data-automation-id='password']`, value: password },
-      { find: `input[data-automation-id='verifyPassword']`, value: password },
-      {
-        find: workdayRegistrationConsent,
-        topic: "consent",
-      },
-    ],
-    { canProceed, onFields, ...writeOptions },
-  );
-}
+const workdayFillAccount = accountForm(({ email, password }) => [
+  email("input[data-automation-id='email']"),
+  password("input[data-automation-id='password']"),
+  password("input[data-automation-id='verifyPassword']"),
+  { find: workdayRegistrationConsent, topic: "consent" },
+]);
 // Sign-in is a step of the application. The person's 自动下一页 setting
 // permits a remembered Sign In or first default registration attempt. Other
 // credentials stay with the person. Password reset remains manual.
-async function workdayAccountStep(
-  kind,
-  button,
-  account,
-  settings,
-  report,
-  ctx,
-  canProceed = () => true,
-  notice = "",
-  afterVerification = false,
-) {
-  return jobsAccountStep({
-    notice,
-    afterVerification,
+async function workdayAccountStep(options, { kind, button, ...step }) {
+  return jobsAccountStep(options, {
+    ...step,
     registrationConsent: workdayRegistrationConsent,
-    ...accountCredentials(account ?? {}),
     credentialFields:
       'input[data-automation-id="email"],input[data-automation-id="password"],input[data-automation-id="verifyPassword"]',
     providers: JobsPlatformConfig.structure.workday.signInProviders,
@@ -104,30 +76,19 @@ async function workdayAccountStep(
         : kind === "create-account"
           ? JobsPlatformConfig.structure.workday.createAccountControl
           : button,
-    settings,
-    report,
-    ctx,
-    canProceed,
-    fill: (canProceed, onFields, writeOptions) =>
-      workdayFillAccount(
-        account?.accountEmail,
-        account?.accountPassword,
-        canProceed,
-        onFields,
-        writeOptions,
-      ),
+    fill: workdayFillAccount,
   });
 }
 // Returning to the chooser retires the previous account form, even at the
 // same URL. Choice memory and automatic quotas live in the worker.
-function workdayWatchAccountSteps(
-  account,
-  settings,
-  report,
-  context,
-  onMailOpened,
-  pageSession,
-) {
+function workdayWatchAccountSteps(options) {
+  const {
+    autofillSettings: settings,
+    setMessage: report,
+    ctx: context,
+    onMailOpened,
+    pageSession,
+  } = options;
   const config = JobsPlatformConfig.structure.workday;
   const reader = JobsControlFields.create(document);
   const steps = [
@@ -215,21 +176,19 @@ function workdayWatchAccountSteps(
         return signal.aborted || context?.isInvalid;
       },
     };
-    void workdayAccountStep(
-      next.kind,
-      next.selector,
-      account,
-      settings,
-      (phase, meta) => {
+    void workdayAccountStep(options, {
+      kind: next.kind,
+      button: next.selector,
+      ctx: stepContext,
+      report: (phase, meta) => {
         if (stepContext.isInvalid) return;
         accountPhase = phase;
         return report(phase, meta);
       },
-      stepContext,
-      () => read()?.node === next.node,
-      afterVerification ? "" : response,
+      canProceed: () => read()?.node === next.node,
+      notice: afterVerification ? "" : response,
       afterVerification,
-    ).catch((error) => {
+    }).catch((error) => {
       if (!stepContext.isInvalid) reportFailure(report, error);
     });
   };
@@ -932,15 +891,8 @@ async function workdayFillSelfIdentification(profile) {
   ]);
   return results[0] || null;
 }
-async function workdayRunApplication({
-  setMessage,
-  onMailOpened,
-  pageSession,
-  getProfile,
-  autofillSettings,
-  accountSettings,
-  ctx: context,
-}) {
+async function workdayRunApplication(options) {
+  const { setMessage, getProfile, autofillSettings, ctx: context } = options;
   // Every step is one pipeline run started here; status reports never start another.
   // Observe a person's final click even while a Profile/step read is pending.
   workdayTrackReviewSubmitClick(
@@ -986,14 +938,7 @@ async function workdayRunApplication({
       reportFailure(setMessage, error);
     }
   }
-  workdayWatchAccountSteps(
-    accountSettings,
-    autofillSettings,
-    setMessage,
-    context,
-    onMailOpened,
-    pageSession,
-  );
+  workdayWatchAccountSteps(options);
   const structure = JobsPlatformConfig.structure.workday;
   const steps = [
     [

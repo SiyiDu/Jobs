@@ -1,29 +1,46 @@
 import { jobsFillAccount } from "./dom-controls.js";
+import { runAccountStep } from "./account-step.js";
 
-// A sign-in form declares its two locators. The existing account step owns
-// permission, credential observation, and whether it may press the button.
-export function loginForm(email, password, extra = []) {
-  return (
+// One account supplies both the identity checked by the step and the values
+// written to the page. Never pass the caller's entire options to the worker.
+export function jobsAccountStep(
+  { accountSettings, autofillSettings, setMessage, ctx },
+  { fill, ...step },
+) {
+  const account = accountSettings || {};
+  return runAccountStep({
+    settings: autofillSettings,
+    report: setMessage,
+    ctx,
+    ...step,
+    email: account.accountEmail,
+    password: account.accountPassword,
+    version: account.accountVersion || 0,
+    fill: fill.bind(null, account),
+  });
+}
+
+// A registration can have to wait for its bound Profile. If the step was
+// replaced during that wait, do not inspect the replacement's credentials.
+export function accountForm(declare) {
+  return async (
     account,
     canProceed = () => true,
     onFields = undefined,
     writeOptions = {},
   ) => {
-    const fields = accountFields(account);
-    return jobsFillAccount(
-      [fields.email(email), fields.password(password), ...extra],
-      { canProceed, onFields, ...writeOptions },
-    );
+    const fields = await declare(accountFields(account));
+    if (!canProceed()) return;
+    return jobsFillAccount(fields, { canProceed, onFields, ...writeOptions });
   };
 }
 
-// Keep the account version paired with the credentials for jobsAccountStep.
-export function accountCredentials(account) {
-  return {
-    email: account.accountEmail,
-    password: account.accountPassword,
-    version: account.accountVersion || 0,
-  };
+export function loginForm(email, password, extra = []) {
+  return accountForm((fields) => [
+    fields.email(email),
+    fields.password(password),
+    ...extra,
+  ]);
 }
 
 // Account declarations go only to jobsFillAccount. Registration details are

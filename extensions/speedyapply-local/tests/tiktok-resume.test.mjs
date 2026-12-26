@@ -12,6 +12,43 @@ const group = (name, rows) =>
   "</div></section>";
 const row = '<div class="resumeEditForm-item">' + remove + "</div>";
 
+test("TikTok can open the application after login but a late Profile cannot follow another posting", async (t) => {
+  const { w, doc } = await adapterPage(t, {
+    site: "tiktok",
+    url: "https://lifeattiktok.com/login",
+    html: "<main></main>",
+  });
+  let requests = 0;
+  const runs = [];
+  w.JobsAutomatic = {
+    advance: ({ root }) => runs.push(root.id),
+    release() {},
+  };
+  w.jobsMountManualAnswerControls = async () => {};
+  w.jobsReportJobTitle = async () => {};
+  await w.tiktokRunApplication({
+    jobsAdapterId: "tiktok",
+    accountSettings: {},
+    autofillSettings: { saveApplications: false },
+    setMessage: assert.fail,
+    ctx: { onInvalidated() {} },
+    getProfile: async () => {
+      if (++requests === 2) w.history.pushState({}, "", "/resume/456/apply");
+      return profile;
+    },
+  });
+  w.history.pushState({}, "", "/resume/123/apply");
+  for (const id of ["first", "replacement", "other"]) {
+    doc.querySelector("main").innerHTML =
+      '<div class="resumeFormPage"><form id="' +
+      id +
+      '"><input id="email"></form></div>';
+    await new Promise((resolve) => w.setTimeout(resolve, 10));
+  }
+  assert.deepEqual(runs, ["first"]);
+  assert.equal(requests, 2);
+});
+
 async function application(
   t,
   { draft = "", attachment = false, parse = false, ready = false } = {},

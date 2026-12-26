@@ -42,7 +42,7 @@ for (const [name, question, value] of [
       };
       return { data: { answers: [bindAnswerEvidence(answer, field, bound)] } };
     };
-    await p.w.workdayFillAccount(account.accountEmail, account.accountPassword);
+    await p.w.workdayFillAccount(account);
     assert.equal(sent.length, 1);
     assert(
       !JSON.stringify({ notes: p.notes, traces: p.traces }).includes(
@@ -94,6 +94,6 @@ for (const changed of ["paused", "person-edited", "question-changed"])
         },
       };
     };
-    await p.w.workdayFillAccount("", "", () => live);
+    await p.w.workdayFillAccount({}, () => live);
     assert.equal(node.checked, false);
   });

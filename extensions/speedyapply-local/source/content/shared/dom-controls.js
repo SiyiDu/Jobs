@@ -11,7 +11,12 @@ import {
   reviewAccountConsents,
 } from "../../../src/custom/account-consent.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { awaitUpload } from "../../../src/custom/upload-completion.js";
+import {
+  confirmResume,
+  hasDifferentResume,
+  resumeReview,
+  resumeFailed,
+} from "../../../src/custom/upload-completion.js";
 import { controlVisibility } from "../../../src/custom/control-visibility.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
@@ -340,15 +345,11 @@ function jobsUploadResume(resume, selector, useXPath = false, root = document) {
 }
 function jobsUploadResumeValue(resume, input) {
   if (!JobsPageActions.allowed() || !input) return null;
-  const selected = input.files?.[0];
-  if (
-    selected &&
-    (input.files.length !== 1 || selected.name !== resume.fileName)
-  )
-    return { hold: "Review the resume attachment", manualReview: true };
+  if (hasDifferentResume(input, resume.fileName)) return resumeReview;
   return uploadPdf(
     input,
-    selected || jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
+    input.files?.[0] ||
+      jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
   );
 }
 // Keep user-selected files. A different filename is a reason to review the
@@ -356,11 +357,7 @@ function jobsUploadResumeValue(resume, input) {
 /** @param {(visible: (node: Element) => boolean) => string | null} [readAttachment] */
 async function jobsEnsureResume(resume, input, canProceed, readAttachment) {
   if (!input || !resume?.resumeBase64) return;
-  const review = { hold: "Review the resume attachment", manualReview: true };
-  const selected = input.files?.length;
   const name = resume.fileName;
-  if (selected && (selected !== 1 || input.files[0].name !== name))
-    return review;
   const scope = input.closest("form") || input.ownerDocument;
   const { visible } = controlVisibility(input.ownerDocument);
   // Remember the boundaries of the resume picker, including when the site
@@ -371,16 +368,19 @@ async function jobsEnsureResume(resume, input, canProceed, readAttachment) {
     containers.push(part);
     if (part === scope || part.matches('[role="region"],fieldset')) break;
   }
+  const area = () => containers.findLast((part) => part.isConnected);
+  const busy = () =>
+    [
+      ...(area()?.querySelectorAll(
+        "progress,[role=progressbar],[aria-busy=true]",
+      ) || []),
+    ].some(visible);
   const receipt = () => {
-    const owner = containers.findLast((part) => part.isConnected);
-    if (!owner || owner.querySelectorAll('input[type="file"]').length > 1)
-      return null;
+    const owner = area();
     if (
-      [
-        ...owner.querySelectorAll(
-          "progress,[role=progressbar],[aria-busy=true]",
-        ),
-      ].some(visible)
+      !owner ||
+      owner.querySelectorAll('input[type="file"]').length > 1 ||
+      busy()
     )
       return null;
     if (readAttachment) return readAttachment(visible);
@@ -397,20 +397,26 @@ async function jobsEnsureResume(resume, input, canProceed, readAttachment) {
     );
     return saved ? name : null;
   };
-  const existing = receipt();
-  if (existing) return existing === name ? undefined : review;
-  const result = await awaitUpload(
-    input,
-    () => (selected ? input : jobsUploadResume(resume, () => input)),
-    {
-      success: () => receipt() === name,
-      failure:
-        "input[type=file][data-ui=resume][aria-invalid=true],.attachment-upload-button--waiting input[aria-invalid=true]",
-    },
-    { canProceed, timeout: 15000 },
-  );
-  if (result?.hold) return { ...result, manualReview: true };
-  if (!result) return { hold: "Resume upload failed", manualReview: true };
+  const inspect = () => {
+    if (hasDifferentResume(input, name)) return resumeReview;
+    if (
+      [
+        ...scope.querySelectorAll(
+          "input[type=file][data-ui=resume][aria-invalid=true],.attachment-upload-button--waiting input[aria-invalid=true]",
+        ),
+      ].some(visible)
+    )
+      return resumeFailed;
+    const current = receipt();
+    return current && current !== name ? resumeReview : current;
+  };
+  const result = await confirmResume(input, inspect, canProceed, {
+    root: scope,
+    pending: busy(),
+    start: () => jobsUploadResume(resume, () => input),
+    timeout: 15000,
+  });
+  if (result) return { ...result, manualReview: true };
 }
 function jobsDelay(milliseconds) {
   return owned(new Promise((resolve) => setTimeout(resolve, milliseconds)));

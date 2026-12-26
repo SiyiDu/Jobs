@@ -10,6 +10,7 @@ import { educationHistory } from "../../../src/custom/education-history.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { runFormStep } from "../shared/step-watcher.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
+import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
@@ -41,58 +42,67 @@ async function seekRunApplication(options) {
     seekTrackApplication(Boolean(autofillSettings.saveApplications)),
   );
 }
-async function seekFillDocumentsPage(profile, canProceed = () => true) {
+function seekFillDocumentsPage(profile, canProceed = () => true) {
   const person = profileFields(profile);
-  const answers = JobsProfileAnswers;
-  // Personal details open as an editable panel only when Seek lacks them.
   const save = document.querySelector(
-    `button[data-testid='save-personal-details']`,
+    "button[data-testid='save-personal-details']",
   );
-  if (save) {
-    await JobsFormPipeline.bind([
-      person.firstName(`input#firstName`),
-      person.lastName(`input#lastName`),
-      addressFields(profile.addressData).location(
-        `input[data-automation="current-location2"]`,
-      ),
-      person.phoneCountry(`select#countryCallingCode`, {
-        name: "calling-code",
-      }),
-      person.phone(`input#phoneNumber`),
-    ]);
-    jobsClick(`button[data-testid='save-personal-details']`);
-  }
-  // A resume Seek already stores is chosen by its file name; otherwise upload it.
-  const documents = /** @type {HTMLSelectElement} */ (
-      document.querySelector(`select[data-testid="select-input"]`)
-    ),
-    fileName = profile.resumeData?.fileName;
-  if (
-    documents &&
-    [...documents.options].some((option) => option.text.trim() === fileName)
-  )
-    await JobsFormPipeline.bind([
-      {
-        name: "resume",
-        find: () => documents,
-        answer: answers.literalSpec("known-answer", fileName),
-      },
-    ]);
-  else if (profile.resumeData?.resumeBase64) {
-    const upload = await JobsFormPipeline.section(
-      "resume",
-      () => jobsUploadResume(profile.resumeData, `input#resume-fileFile`),
-      { canProceed },
-    );
-    if (upload?.hold) return upload;
-  }
-  await JobsFormPipeline.bind([
+  const file = profile.resumeData;
+  return JobsFormPipeline.sections(
     {
-      name: "cover-letter-none",
-      find: `input[data-testid='coverLetter-method-none']`,
-      checked: true,
+      contact:
+        save &&
+        (async (live) => {
+          await JobsFormPipeline.bind([
+            person.firstName("input#firstName"),
+            person.lastName("input#lastName"),
+            addressFields(profile.addressData).location(
+              'input[data-automation="current-location2"]',
+            ),
+            person.phoneCountry("select#countryCallingCode", {
+              name: "calling-code",
+            }),
+            person.phone("input#phoneNumber"),
+          ]);
+          if (live()) JobsPageActions.click(save);
+        }),
+      resume:
+        file &&
+        (() => {
+          const documents = /** @type {HTMLSelectElement} */ (
+            document.querySelector('select[data-testid="select-input"]')
+          );
+          if (
+            documents &&
+            [...documents.options].some(
+              (option) => option.text.trim() === file.fileName,
+            )
+          )
+            return JobsFormPipeline.bind([
+              {
+                name: "resume",
+                find: () => documents,
+                answer: JobsProfileAnswers.literalSpec(
+                  "known-answer",
+                  file.fileName,
+                ),
+              },
+            ]);
+          return (
+            file.resumeBase64 && jobsUploadResume(file, "input#resume-fileFile")
+          );
+        }),
+      additional: () =>
+        JobsFormPipeline.bind([
+          {
+            name: "cover-letter-none",
+            find: "input[data-testid='coverLetter-method-none']",
+            checked: true,
+          },
+        ]),
     },
-  ]);
+    canProceed,
+  );
 }
 async function seekFillProfilePage(profile, canProceed = () => true) {
   return JobsFormPipeline.sections(

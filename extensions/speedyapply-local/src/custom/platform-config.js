@@ -17,7 +17,7 @@ import {
   platformStructure as structure,
   avatureWizardField,
 } from "./platform-structure.js";
-import { awaitUpload } from "./upload-completion.js";
+import { leverUpload } from "./upload-completion.js";
 import { citadelFieldFeatures } from "./citadel-fields.js";
 import { citadelPosting } from "./citadel-site.js";
 import {
@@ -914,17 +914,7 @@ const breezy = {
 const lever = {
   fallbackLabel: (node) =>
     node.matches("input[name='org']") ? "Current company" : undefined,
-  upload: (node, run, { file, canProceed }) =>
-    awaitUpload(
-      node,
-      run,
-      {
-        working: ".resume-upload-working",
-        success: ".resume-upload-success",
-        failure: ".resume-upload-failure,.resume-upload-oversize",
-      },
-      { canProceed, resumeExisting: !!file && node.files?.[0] === file },
-    ),
+  upload: leverUpload,
   // This server response survives field edits until the next native submit.
   // Field-local errors and newly emitted banners remain current errors.
   retainedErrorSelector: ".application-form > .error-message",

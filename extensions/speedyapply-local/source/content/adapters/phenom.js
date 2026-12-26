@@ -8,7 +8,11 @@ import {
   signatureField,
 } from "../shared/profile-fields.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
-import { awaitUpload } from "../../../src/custom/upload-completion.js";
+import {
+  confirmResume,
+  resumePending,
+  hasDifferentResume,
+} from "../../../src/custom/upload-completion.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -135,11 +139,9 @@ async function phenomFillPersonalInformation(profile, canProceed = () => true) {
               /** @type {HTMLInputElement|null} */ (
                 form.querySelector("#resumeBucketId")
               )?.value?.trim();
-            const hold = {
-              hold: "resume_upload_unconfirmed",
-              manualReview: true,
-              waitForAttachment: true,
-            };
+            const hold = { ...resumePending, manualReview: true };
+            if (hasDifferentResume(input, profile.resumeData.fileName))
+              return hold;
             if (storedId() || form.querySelector("#deleteResume")) {
               // An existing upload belongs to the person. Only a resume-owned label
               // can establish which file it is; a sibling attachment cannot.
@@ -156,12 +158,10 @@ async function phenomFillPersonalInformation(profile, canProceed = () => true) {
               )
                 return hold;
             } else if (input) {
-              const outcome = await awaitUpload(
-                input,
-                () => jobsUploadResume(profile.resumeData, () => input),
-                { success: storedId, working: "", failure: "" },
-                { canProceed },
-              );
+              const outcome = await confirmResume(input, storedId, canProceed, {
+                root: form,
+                start: () => jobsUploadResume(profile.resumeData, () => input),
+              });
               if (outcome?.hold) return hold;
             }
           }

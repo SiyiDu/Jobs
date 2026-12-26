@@ -15,7 +15,7 @@ const source = await formSource(
     doubles: {
       "automatic-fill": ["JobsAutomatic"],
       "source/content/shared/runtime-messages.js": ["jobsReportJobTitle"],
-      "source/content/shared/application-steps.js": ["jobsAccountStep"],
+      "source/content/shared/account-step.js": ["runAccountStep"],
       "source/content/shared/dom-controls.js": [
         "jobsWaitForXPathNodes",
         "jobsWaitAndClick",
@@ -61,7 +61,7 @@ test("SuccessFactors registration uses the resolved Profile email and declines p
         ? Promise.resolve(true)
         : new Promise(() => {});
     w.jobsWaitAndClick = () => new Promise(() => {});
-    const step = new Promise((resolve) => (w.jobsAccountStep = resolve));
+    const step = new Promise((resolve) => (w.runAccountStep = resolve));
     const input = (id) => w.document.getElementById(id);
     const emailNotice = input("fbclc_emailEnabled");
     const changes = [];
@@ -124,7 +124,7 @@ test("SuccessFactors registration uses the Profile country on a localized native
         ? Promise.resolve(true)
         : new Promise(() => {});
     w.jobsWaitAndClick = () => new Promise(() => {});
-    const step = new Promise((resolve) => (w.jobsAccountStep = resolve));
+    const step = new Promise((resolve) => (w.runAccountStep = resolve));
     const select = w.document.querySelector("#fbclc_country");
     select.value = selected;
     const changes = [];
@@ -147,7 +147,8 @@ test("SuccessFactors registration uses the Profile country on a localized native
 
 test("SuccessFactors checks the registration privacy receipt before reporting ready", async (t) => {
   const notice =
-    "Consent to process applicant data. ".repeat(730) + "End of privacy notice.";
+    "Consent to process applicant data. ".repeat(730) +
+    "End of privacy notice.";
   for (const scenario of [
     "accepted",
     "unrecorded",
@@ -232,7 +233,8 @@ test("SuccessFactors checks the registration privacy receipt before reporting re
         ? Promise.resolve(true)
         : new Promise(() => {});
     w.jobsWaitAndClick = () => new Promise(() => {});
-    const step = new Promise((resolve) => (w.jobsAccountStep = resolve));
+    const run = w.runAccountStep;
+    const step = new Promise((resolve) => (w.runAccountStep = resolve));
     const phases = [];
     await w.successfactorsRunApplication({
       getProfile: async () => ({
@@ -249,14 +251,16 @@ test("SuccessFactors checks the registration privacy receipt before reporting re
         autoClickNextPage: scenario !== "accepted" && !missingCountry,
       },
     });
-    await w.runAccountStep(await step);
+    await run(await step);
     assert.deepEqual(
       clicks,
       missingCountry
         ? []
         : [
             "open",
-            ...(["accepted", "unrecorded"].includes(scenario) ? ["accept"] : []),
+            ...(["accepted", "unrecorded"].includes(scenario)
+              ? ["accept"]
+              : []),
           ],
       scenario,
     );
@@ -363,18 +367,27 @@ test("Dayforce preserves saved records and an open editor, and confirms a newly 
 });
 
 test("Dayforce updates an imported education row after supplemental answers without adding a row", async (t) => {
-  const w = fixture(t, `<form id="educationHistory-0" test-id="educationhistory-record">
+  const w = fixture(
+    t,
+    `<form id="educationHistory-0" test-id="educationhistory-record">
     <input id="jobPostingApplication_educationHistory_0_schoolName" value="College">
     <input id="jobPostingApplication_educationHistory_0_majorName" value="Physics">
     <input required id="state">
     <button type="button" test-id="educationHistory-update-button">Update</button>
-  </form>`);
+  </form>`,
+  );
   const row = w.document.querySelector("form");
   row.querySelector("button").onclick = () => {
     row.textContent = "College Physics";
   };
-  const fill = () => w.dayforceFillRecords("educationHistory", "educationhistory",
-    [{ school: "College", fieldOfStudy: "Physics" }], ["school", "fieldOfStudy"], () => []);
+  const fill = () =>
+    w.dayforceFillRecords(
+      "educationHistory",
+      "educationhistory",
+      [{ school: "College", fieldOfStudy: "Physics" }],
+      ["school", "fieldOfStudy"],
+      () => [],
+    );
   const pending = await fill();
   assert.ok((await pending.continueFill(() => true)).hold);
   row.querySelector("#state").value = "CA";

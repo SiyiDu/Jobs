@@ -115,12 +115,13 @@ export async function accountPage(
     });
   const run = (kind) =>
     p.w.workdayAccountStep(
-      kind,
-      "unused",
-      options.account || account,
-      { autoClickNextPage: autoNext },
-      (phase) => p.phases.push(phase),
-      ctx,
+      {
+        accountSettings: options.account || account,
+        autofillSettings: { autoClickNextPage: autoNext },
+        setMessage: (phase) => p.phases.push(phase),
+        ctx,
+      },
+      { kind, button: "unused" },
     );
   return {
     ...p,

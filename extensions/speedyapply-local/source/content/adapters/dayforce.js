@@ -1,7 +1,7 @@
 import { confirmResume } from "../../../src/custom/upload-completion.js";
 import {
-  accountCredentials,
-  accountFields,
+  jobsAccountStep,
+  accountForm,
   loginForm,
   registrationFields,
 } from "../shared/account-fields.js";
@@ -24,7 +24,6 @@ import { runFormStep } from "../shared/step-watcher.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsClick,
-  jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForXPathNodes,
@@ -36,28 +35,6 @@ const dayforceFillLogin = loginForm(
   "#loginForm #email",
   "#loginForm #password",
 );
-async function dayforceFillRegistration(
-  profile,
-  accountSettings,
-  canProceed = () => true,
-  onFields = undefined,
-  writeOptions = {},
-) {
-  const details = registrationFields(profile);
-  const loginFields = accountFields(accountSettings);
-
-  return jobsFillAccount(
-    [
-      details.firstName(`#registrationForm #firstName`),
-      details.lastName(`#registrationForm #lastName`),
-      loginFields.email(`#registrationForm #emailAddress`),
-      loginFields.email(`#registrationForm #confirmEmailAddress`),
-      loginFields.password(`#registrationForm #password`),
-      loginFields.password(`#registrationForm #confirmPassword`),
-    ],
-    { canProceed, onFields, ...writeOptions },
-  );
-}
 async function acceptPrivacy(profile, canProceed) {
   const dialog = () =>
     JobsPlatformConfig.applicationDialog(pageFacts.root())?.node;
@@ -470,8 +447,7 @@ async function dayforceRunApplication(options) {
     jobsWatchCssPresence(
       `#loginForm`,
       () =>
-        jobsAccountStep({
-          ...accountCredentials(accountSettings),
+        jobsAccountStep(options, {
           credentialFields,
           button: {
             find: '#loginForm evr-button[type="submit"]',
@@ -479,10 +455,7 @@ async function dayforceRunApplication(options) {
           },
           switchToCreateAccount:
             '#loginForm a[href^="/globalidentity/account/register"]',
-          fill: dayforceFillLogin.bind(null, accountSettings),
-          settings: autofillSettings,
-          report: setMessage,
-          ctx: context,
+          fill: dayforceFillLogin,
         }),
       undefined,
       () => setMessage(null),
@@ -490,8 +463,7 @@ async function dayforceRunApplication(options) {
     jobsWatchCssPresence(
       `#registrationForm`,
       () =>
-        jobsAccountStep({
-          ...accountCredentials(accountSettings),
+        jobsAccountStep(options, {
           credentialFields,
           kind: "create-account",
           button: {
@@ -499,43 +471,34 @@ async function dayforceRunApplication(options) {
             shadow: 'button[type="submit"]',
           },
           manualSubmit: true,
-          fill: async (canProceed, onFields, writeOptions) =>
-            dayforceFillRegistration(
-              await getProfile(),
-              accountSettings,
-              canProceed,
-              onFields,
-              writeOptions,
-            ),
-          settings: autofillSettings,
+          fill: accountForm(async (login) => {
+            const details = registrationFields(await getProfile());
+            return [
+              details.firstName("#registrationForm #firstName"),
+              details.lastName("#registrationForm #lastName"),
+              login.email("#registrationForm #emailAddress"),
+              login.email("#registrationForm #confirmEmailAddress"),
+              login.password("#registrationForm #password"),
+              login.password("#registrationForm #confirmPassword"),
+            ];
+          }),
           report: (phase, details) =>
             setMessage(
               phase === "create-account" ? "review-registration-terms" : phase,
               details,
             ),
-          ctx: context,
         }),
       undefined,
       () => setMessage(null),
     );
   }
   jobsWatchCssPresence("#verifyEmailForm", () =>
-    jobsAccountStep({
-      ...accountCredentials(accountSettings),
+    jobsAccountStep(options, {
       credentialFields,
       kind: "reset",
-      fill: (canProceed, onFields, writeOptions) =>
-        jobsFillAccount(
-          [
-            accountFields(accountSettings).email(
-              "#verifyEmailForm #emailAddress",
-            ),
-          ],
-          { canProceed, onFields, ...writeOptions },
-        ),
-      settings: autofillSettings,
-      report: setMessage,
-      ctx: context,
+      fill: accountForm(({ email }) => [
+        email("#verifyEmailForm #emailAddress"),
+      ]),
     }),
   );
   autofillSettings.saveApplications &&
@@ -599,7 +562,6 @@ function dayforceReadApplication() {
 
 export {
   dayforceFillLogin,
-  dayforceFillRegistration,
   dayforceFillApplication,
   dayforceFillPersonalInformation,
   dayforceFillRecords,
@@ -607,4 +569,3 @@ export {
   dayforceFillDisability,
   dayforceRunApplication,
 };
-import { jobsAccountStep } from "../shared/application-steps.js";

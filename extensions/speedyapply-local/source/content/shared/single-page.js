@@ -4,21 +4,29 @@ import { jobsFormNavigation } from "./dom-controls.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { jobsMountManualAnswerControls } from "./answer-ui.js";
-// One-page applications always expect Submit. Reread the live button on
-// the same form through review and preserve the adapter's fill result.
-// Register the wait and return immediately. The page session owns its lifetime.
+// One observed form owns its Profile, controls and navigation through review.
+// Dynamic footers name their action on the page. Fixed forms expect Submit.
 export async function runSinglePage(
   options,
-  { manualControls, track, fill, prepare = undefined, onAbsent = undefined },
+  {
+    manualControls = [],
+    track = undefined,
+    fill,
+    prepare = undefined,
+    onAbsent = undefined,
+    pageKey = () => location.href,
+    bindOnForm = false,
+  },
 ) {
   const { jobsAdapterId, getProfile, autofillSettings, ctx } = options;
   const page = JobsPlatformConfig.structure[jobsAdapterId];
-  const posting = location.href;
+  let posting = bindOnForm ? undefined : pageKey();
   let tracked = false;
   jobsWatchSteps(
     jobsAdapterId,
     async (form, live) => {
-      const current = () => live() && posting === location.href;
+      posting ??= pageKey();
+      const current = () => live() && posting === pageKey();
       if (!current()) return;
       const profile = await getProfile();
       if (!current()) return;
@@ -26,9 +34,9 @@ export async function runSinglePage(
       if (!current()) return;
       await jobsMountManualAnswerControls(ctx, manualControls);
       if (!current()) return;
-      if (!tracked) {
+      if (track && !tracked) {
         tracked = true;
-        await track(Boolean(autofillSettings.saveApplications));
+        await track(Boolean(autofillSettings.saveApplications), form);
       }
       if (!current()) return;
       await JobsAutomatic.advance({
@@ -36,8 +44,13 @@ export async function runSinglePage(
         profile,
         setMessage: options.setMessage,
         canProceed: current,
-        ...jobsFormNavigation(jobsAdapterId, form, autofillSettings, "submit"),
-        fill: (proceed) => fill(profile, proceed),
+        ...jobsFormNavigation(
+          jobsAdapterId,
+          form,
+          autofillSettings,
+          page.steps ? undefined : "submit",
+        ),
+        fill: (proceed, capture) => fill(profile, proceed, form, capture),
       });
     },
     ctx,
@@ -45,16 +58,18 @@ export async function runSinglePage(
     {
       onAbsent,
       findRoot: () => {
-        // A wrapper around the form is not a second application. Rippling's
-        // modern form has its own upload and parse lifecycle.
+        // A wrapper around a form is not a second application. Hosted
+        // employer forms have their own adapter entry.
         const roots = JobsPlatformConfig.roots(document, jobsAdapterId).filter(
-          (node) => !page.modernRoot || node.matches(page.root),
+          (node) => !page.hostedRoot || !node.matches(page.hostedRoot),
         );
         const innermost = roots.filter(
           (node) =>
             !roots.some((other) => node !== other && node.contains(other)),
         );
-        return innermost.length === 1 ? innermost[0] : null;
+        if (innermost.length !== 1) return null;
+        const [wrapper] = innermost;
+        return (page.form && wrapper.querySelector(page.form)) || wrapper;
       },
     },
   );

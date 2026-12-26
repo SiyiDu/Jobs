@@ -16,7 +16,6 @@ import {
   jobsPdfFileFromBase64,
   uploadPdf,
 } from "../../../src/custom/pdf-upload.js";
-import { runAccountStep } from "./account-step.js";
 
 // How long a clicked Apply may show nothing before the person is asked to
 // open the application themselves.
@@ -514,9 +513,4 @@ export async function jobsOpenApplication(
   // session. A new tab has its own shell and inherits the run in the worker.
   if (live() && jobsEntryStage(entry) !== entry) return restart?.();
   if (live() && elsewhere()) setMessage(manualPhase || "application-handoff");
-}
-
-// The entry and account steps share the same declared control resolver.
-export async function jobsAccountStep(options) {
-  return runAccountStep(options);
 }

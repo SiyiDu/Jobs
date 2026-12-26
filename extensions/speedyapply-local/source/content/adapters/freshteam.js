@@ -1,22 +1,22 @@
+import { runSinglePage } from "../shared/single-page.js";
 import { fillBoundHistoryRows } from "../shared/history-rows.js";
 import { profileFields, historyFields } from "../shared/profile-fields.js";
 import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
-import { awaitUpload } from "../../../src/custom/upload-completion.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
+import {
+  confirmResume,
+  hasDifferentResume,
+  resumeReview,
+} from "../../../src/custom/upload-completion.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
   jobsFindXPath,
   jobsFindAllXPath,
   jobsUploadResume,
-  jobsWaitForXPathNodes,
-  jobsFormNavigation,
 } from "../shared/dom-controls.js";
 import {
   jobsFormatHistoryDate,
@@ -25,66 +25,50 @@ import {
 // The Freshteam form runs as one page pipeline: the resume first (its
 // parser prefills the form), declared Profile facts and history, then the
 // rules, AI for remaining required answers and review.
-async function freshteamRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
-  jobsWaitForXPathNodes(JobsPlatformConfig.structure.freshteam.rootXPath).then(
-    async ([form]) => {
-      const profile = await getProfile();
-      await jobsMountManualAnswerControls(context, [
-        [
-          `//div[contains(@class, 'form-group')]//textarea`,
-          `preceding-sibling::label`,
-        ],
-      ]);
-      await freshteamTrackApplication(
-        Boolean(autofillSettings.saveApplications),
-      );
-      const root =
-        form.querySelector(JobsPlatformConfig.structure.freshteam.form) || form;
-      await JobsAutomatic.advance({
-        root,
-        profile,
-        setMessage,
-        ...jobsFormNavigation("freshteam", root, autofillSettings),
-        fill: async (canProceed, captureResumePrefill) => {
-          const file = profile.resumeData;
-          if (file?.resumeBase64) {
-            const input = form.querySelector("input#uploadFile");
-            const success = () =>
-              form.querySelector("label#uploadValue")?.textContent.trim() ===
-              file.fileName;
-            const uploaded =
-              success() ||
-              (input &&
-                (await captureResumePrefill(() =>
-                  awaitUpload(
-                    input,
-                    () => jobsUploadResume(file, () => input),
-                    { success },
-                    { canProceed },
-                  ),
-                )));
-            if (!uploaded || uploaded.hold)
-              return {
-                hold: "resume_upload_unconfirmed",
-                waitForAttachment: true,
-              };
-          }
-          return freshteamFillApplication(profile, canProceed);
-        },
-      });
-    },
-  );
+function freshteamRunApplication(options) {
+  return runSinglePage(options, {
+    track: freshteamTrackApplication,
+    fill: freshteamFillApplication,
+    manualControls: [
+      [
+        `//div[contains(@class, 'form-group')]//textarea`,
+        `preceding-sibling::label`,
+      ],
+    ],
+  });
 }
-async function freshteamFillApplication(profile, canProceed = () => true) {
+async function freshteamFillApplication(
+  profile,
+  canProceed = () => true,
+  form,
+  capture = (upload) => upload(),
+) {
   const person = profileFields(profile);
-
+  const file = profile.resumeData;
   return JobsFormPipeline.sections(
     {
+      resume:
+        file?.resumeBase64 &&
+        (() => {
+          // The upload widget may sit beside the form in the same dialog.
+          const area = form.closest("#applicant-form") || form;
+          const picker = () => area.querySelector("input#uploadFile");
+          const input = picker();
+          return confirmResume(
+            input,
+            () =>
+              hasDifferentResume(picker(), file.fileName)
+                ? resumeReview
+                : area
+                    .querySelector("label#uploadValue")
+                    ?.textContent.trim() === file.fileName,
+            canProceed,
+            {
+              root: area,
+              start: () => capture(() => jobsUploadResume(file, () => input)),
+            },
+          );
+        }),
       contact: () =>
         JobsFormPipeline.bind([
           person.firstName(`#applicant_lead_attributes\\[first_name\\]`),

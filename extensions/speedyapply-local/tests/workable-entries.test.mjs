@@ -334,7 +334,7 @@ test("Workable confirms the attachment when the displayed resume filename is spl
         <button type="button" aria-label="delete ${name}"></button>
       </div></div>
     </section>`;
-  for (const existing of [profileResume, "Other_Resume.pdf", null]) {
+  for (const existing of [profileResume, "Other_Resume.pdf", "saving", null]) {
     const h = await adapterPage(t, {
       site: "workable",
       url: "https://apply.workable.com/fixture/j/123456/apply/",
@@ -342,7 +342,7 @@ test("Workable confirms the attachment when the displayed resume filename is spl
       html: `<form data-ui="application-form">
         <label>First name<input id="firstname" required></label>
         <div>${attachment(profileResume)}<input type="file" data-ui="cover-letter"></div>
-        <div>${existing ? attachment(existing) : ""}<input type="file" data-ui="resume"></div>
+        <div>${existing === "saving" ? "<progress></progress>" : existing ? attachment(existing) : ""}<input type="file" data-ui="resume"></div>
       </form>`,
     });
     const current = {
@@ -367,7 +367,23 @@ test("Workable confirms the attachment when the displayed resume filename is spl
     let result;
     await h.fill(
       async (w, go) => {
-        result = await w.workableFillApplication(current, go);
+        const fill = w.workableFillApplication(current, go);
+        if (existing === "saving") {
+          // The site cleared the picker before a previous save finished.
+          assert.ok(
+            await w.JobsDOMWait.until(
+              () =>
+                h.notes.some(
+                  (note) =>
+                    note.type === "auto_section_started" &&
+                    note.detail === "resume",
+                ),
+              { interval: 5, timeout: 500 },
+            ),
+          );
+          h.doc.querySelector("progress").outerHTML = attachment(profileResume);
+        }
+        result = await fill;
         return result;
       },
       { current },
